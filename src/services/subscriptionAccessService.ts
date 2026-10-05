@@ -1,21 +1,30 @@
 /**
  * Abonelik / erişim profili — frontend plan kararı vermez; backend esas alınır.
+ * Admin: DB role=ADMIN VEYA ADMIN_USER_EMAILS (geçiş dönemi).
  */
 
+import type { UserRole, UserStatus } from "@prisma/client";
 import { prisma } from "../prisma/index.js";
+import {
+  PAID_SUBSCRIPTION_PLANS,
+  SAVE_ENABLED_PLANS,
+  SINGLE_ACCOUNT_PLANS,
+} from "./subscriptionPlans.js";
 
-/** Kalıcı hesap kaydı yapabilen planlar (aylık/yıllık abonelik ve admin) */
-export const SAVE_ENABLED_PLANS = new Set(["pro", "monthly", "yearly", "admin"]);
-
-/** Tek hesap / taslak-only planlar */
-export const SINGLE_ACCOUNT_PLANS = new Set(["starter", "single", "free"]);
+export { SAVE_ENABLED_PLANS, SINGLE_ACCOUNT_PLANS, PAID_SUBSCRIPTION_PLANS };
 
 export interface UserAccessProfile {
   userId: string;
   email: string | null;
+  name: string | null;
+  role: UserRole;
+  status: UserStatus;
   plan: string | null;
   subscriptionActive: boolean;
   subscriptionExpiresAt: string | null;
+  subscriptionStartsAt: string | null;
+  isTrial: boolean;
+  creditBalance: number;
   canSaveCalculation: boolean;
   isDevelopmentAccess: boolean;
   isAdmin: boolean;
@@ -48,19 +57,46 @@ export function resolveCanSaveCalculation(params: {
   return SAVE_ENABLED_PLANS.has(params.plan);
 }
 
+/** Geçiş dönemi: DB ADMIN veya env email listesi */
+export function resolveIsAdmin(params: {
+  role: UserRole;
+  email: string | null;
+}): boolean {
+  if (params.role === "ADMIN") return true;
+  const email = params.email?.toLowerCase() ?? null;
+  if (!email) return false;
+  return parseAdminEmails().has(email);
+}
+
 export async function getUserAccessProfile(
   userId: string,
   email?: string | null
 ): Promise<UserAccessProfile> {
-  const user =
-    email != null
-      ? { email }
-      : await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      email: true,
+      name: true,
+      role: true,
+      status: true,
+      deletedAt: true,
+    },
+  });
 
-  const resolvedEmail = user?.email ?? null;
-  const adminEmails = parseAdminEmails();
-  const isAdmin = resolvedEmail != null && adminEmails.has(resolvedEmail.toLowerCase());
+  const resolvedEmail = user?.email ?? email ?? null;
+  const role = user?.role ?? "USER";
+  const status = user?.deletedAt ? "PASSIVE" : user?.status ?? "ACTIVE";
+  const isAdmin = resolveIsAdmin({ role, email: resolvedEmail });
   const isDevelopmentAccess = isDevelopmentSaveEnabled();
+  let creditBalance = 0;
+  try {
+    const rows = await prisma.$queryRaw<Array<{ creditBalance: number }>>`
+      SELECT "creditBalance" FROM "User" WHERE "id" = ${userId} LIMIT 1
+    `;
+    creditBalance = rows[0]?.creditBalance ?? 0;
+  } catch {
+    creditBalance = 0;
+  }
 
   const sub = await prisma.subscription.findFirst({
     where: { userId },
@@ -80,9 +116,15 @@ export async function getUserAccessProfile(
   return {
     userId,
     email: resolvedEmail,
+    name: user?.name ?? null,
+    role,
+    status,
     plan: isAdmin ? "admin" : plan,
     subscriptionActive: isAdmin || subscriptionActive,
     subscriptionExpiresAt: sub?.expiresAt.toISOString() ?? null,
+    subscriptionStartsAt: sub?.startsAt.toISOString() ?? null,
+    isTrial: sub?.isTrial ?? false,
+    creditBalance,
     canSaveCalculation,
     isDevelopmentAccess,
     isAdmin,

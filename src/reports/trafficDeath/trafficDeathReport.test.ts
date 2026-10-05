@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { CALCULATION_SCHEMA_VERSION } from "../../calculations/types.js";
 import type { TrafficDeathDraft } from "../../calculations/types.js";
 import { calculateTrafficDeath } from "../../calculations/trafficDeath/calculateTrafficDeath.js";
+import { roundMoney } from "../../calculations/trafficInjury/money.js";
 import { formatDateIso, formatMoney, formatPercent } from "../trafficInjury/reportFormat.js";
 import { buildTrafficDeathReportModel, trafficDeathReportFilename } from "./trafficDeathReportModel.js";
 import { generateTrafficDeathWordReport } from "./trafficDeathWordReport.js";
@@ -140,10 +141,28 @@ describe("TRAFFIC_DEATH rapor modeli, Word ve PDF paritesi", () => {
   const spouse = result.claimantLosses.find((row) => row.claimantId === SPOUSE_ID)!;
 
   it("motor sonucu Ayşe Yılmaz örneğiyle aynıdır", () => {
-    expect(spouse.updatedZmtsPaymentAmount).toBe(597352.77);
-    expect(spouse.updatedCascoPaymentAmount).toBe(166897.23);
-    expect(spouse.lossAfterInsurancePayments).toBe(2951098.16);
-    expect(result.finalCompensation).toBe(2951098.16);
+    const zmtsDetail = spouse.zmtsPaymentDetails![0]!;
+    const cascoDetail = spouse.cascoPaymentDetails![0]!;
+    const expectedZmtsInterest = roundMoney(
+      zmtsDetail.interestSegments!.reduce(
+        (sum, seg) => sum + roundMoney((zmtsDetail.principal * seg.calendarDayCount * seg.annualRatePercent) / 36500),
+        0
+      )
+    );
+    const expectedCascoInterest = roundMoney(
+      cascoDetail.interestSegments!.reduce(
+        (sum, seg) => sum + roundMoney((cascoDetail.principal * seg.calendarDayCount * seg.annualRatePercent) / 36500),
+        0
+      )
+    );
+    expect(zmtsDetail.legalInterestAmount).toBe(expectedZmtsInterest);
+    expect(cascoDetail.legalInterestAmount).toBe(expectedCascoInterest);
+    expect(spouse.updatedZmtsPaymentAmount).toBe(roundMoney(zmtsDetail.principal + expectedZmtsInterest));
+    expect(spouse.updatedCascoPaymentAmount).toBe(roundMoney(cascoDetail.principal + expectedCascoInterest));
+    expect(spouse.updatedZmtsPaymentAmount).toBe(593964.39);
+    expect(spouse.updatedCascoPaymentAmount).toBe(165980.83);
+    expect(spouse.lossAfterInsurancePayments).toBe(2955402.94);
+    expect(result.finalCompensation).toBe(2955402.94);
   });
 
   it("model motor alanlarını yeniden hesaplamadan taşır", () => {
@@ -158,27 +177,34 @@ describe("TRAFFIC_DEATH rapor modeli, Word ve PDF paritesi", () => {
       ],
     ]);
     expect(model.lossInsurance.rows).toEqual([
-      ["Ayşe Yılmaz (Eş)", "597.352,77 TL", "166.897,23 TL", "2.951.098,16 TL"],
+      ["Ayşe Yılmaz (Eş)", "593.964,39 TL", "165.980,83 TL", "2.955.402,94 TL"],
     ]);
     expect(model.lossInsurance.footer?.[0]?.[3]).toBe(formatMoney(result.totalAfterClaimantInsurance));
     expect(model.finals.footer?.[0]?.[3]).toBe(formatMoney(result.finalCompensation));
-    expect(model.finals.rows).toEqual([["Ayşe Yılmaz", "Eş", "Davacı", "2.951.098,16 TL"]]);
+    expect(model.finals.rows).toEqual([["Ayşe Yılmaz", "Eş", "Davacı", "2.955.402,94 TL"]]);
 
     const zmts = model.insurance.find((block) => block.kind === "ZMTS")!;
-    expect(zmts.segments.map((segment) => segment.formula)).toEqual([
-      "350.000,00 × 517 × 9 / 36.000 = 45.237,50 TL",
-      "350.000,00 × 790 × 24 / 36.000 = 184.333,33 TL",
-      "350.000,00 × 59 × 31 / 36.000 = 17.781,94 TL",
+    expect(zmts.segments.every((segment) => !("formula" in segment))).toBe(true);
+    expect(zmts.segments).toHaveLength(3);
+    expect(zmts.segments.map((segment) => segment.days)).toEqual(["517", "790", "59"]);
+    expect(zmts.segments.map((segment) => segment.interest)).toEqual([
+      "44.617,81 TL",
+      "181.808,22 TL",
+      "17.538,36 TL",
     ]);
-    expect(zmts.totalInterest).toBe("Toplam Faiz: 247.352,77 TL");
-    expect(zmts.updatedLine).toContain("= 597.352,77 TL");
+    expect(zmts.totalInterest).toBe("Toplam Faiz: 243.964,39 TL");
+    expect(zmts.updatedLine).toBe("Güncellenmiş Ödeme: 593.964,39 TL");
+    expect(zmts.updatedLine).not.toContain(" + ");
+    expect(zmts.updatedLine).not.toContain(" × ");
     const casco = model.insurance.find((block) => block.kind === "Kasko")!;
-    expect(casco.segments.map((segment) => segment.formula)).toEqual([
-      "100.000,00 × 366 × 9 / 36.000 = 9.150,00 TL",
-      "100.000,00 × 790 × 24 / 36.000 = 52.666,67 TL",
-      "100.000,00 × 59 × 31 / 36.000 = 5.080,56 TL",
+    expect(casco.segments.every((segment) => !("formula" in segment))).toBe(true);
+    expect(casco.segments.map((segment) => segment.interest)).toEqual([
+      "9.024,66 TL",
+      "51.945,21 TL",
+      "5.010,96 TL",
     ]);
-    expect(casco.updatedLine).toContain("= 166.897,23 TL");
+    expect(casco.totalInterest).toBe("Toplam Faiz: 65.980,83 TL");
+    expect(casco.updatedLine).toBe("Güncellenmiş Ödeme: 165.980,83 TL");
 
     const percentCells = model.sharePercentages.rows.map((row) => row[2]);
     const enginePercents = result.shareRatioPeriods.flatMap((period) =>
@@ -225,18 +251,20 @@ describe("TRAFFIC_DEATH rapor modeli, Word ve PDF paritesi", () => {
       formatDateIso(draft.common.calculationDate),
       formatPercent(result.deceasedFaultRate),
       formatDateIso(deceasedLife.probableLifeEndDate),
-      "597.352,77 TL",
-      "166.897,23 TL",
-      "2.951.098,16 TL",
+      "593.964,39 TL",
+      "165.980,83 TL",
+      "2.955.402,94 TL",
       formatMoney(result.finalCompensation),
       formatMoney(spouse.processedLoss),
       formatMoney(spouse.futureLoss),
-      "350.000,00 × 517 × 9 / 36.000 = 45.237,50 TL",
-      "350.000,00 × 790 × 24 / 36.000 = 184.333,33 TL",
-      "350.000,00 × 59 × 31 / 36.000 = 17.781,94 TL",
-      "100.000,00 × 366 × 9 / 36.000 = 9.150,00 TL",
-      "Toplam Faiz: 247.352,77 TL",
-      "Toplam Faiz: 66.897,23 TL",
+      "44.617,81 TL",
+      "181.808,22 TL",
+      "17.538,36 TL",
+      "9.024,66 TL",
+      "Toplam Faiz: 243.964,39 TL",
+      "Toplam Faiz: 65.980,83 TL",
+      "Güncellenmiş Ödeme: 593.964,39 TL",
+      "Güncellenmiş Ödeme: 165.980,83 TL",
       ...model.marriage.formulas,
       "Evlenme İhtimali Hesap Özeti",
       "51 yıl 8 ay 27 gün",
@@ -262,6 +290,10 @@ describe("TRAFFIC_DEATH rapor modeli, Word ve PDF paritesi", () => {
     expect(word).not.toContain("İşleyecek dönem toplamı");
     expect(pdf).not.toContain("İşlemiş dönem toplamı");
     expect(pdf).not.toContain("İşleyecek dönem toplamı");
+    expect(word).not.toContain("36.000");
+    expect(pdf).not.toContain("36.000");
+    expect(word).not.toMatch(/\d[\d.]*\s*×\s*\d+\s*×\s*\d+\s*\/\s*[\d.]+/);
+    expect(pdf).not.toMatch(/\d[\d.]*\s*×\s*\d+\s*×\s*\d+\s*\/\s*[\d.]+/);
   });
 
   it("çoklu hak sahibinde sonuç tablosu satırları GENEL TOPLAM'a eşittir", () => {
@@ -281,8 +313,10 @@ describe("TRAFFIC_DEATH rapor modeli, Word ve PDF paritesi", () => {
     const rowsTotal = multiModel.finals.rows.reduce((sum, row) => sum + parseMoney(row[3]!), 0);
     expect(Math.round(rowsTotal * 100) / 100).toBe(multiResult.finalCompensation);
     expect(multiModel.finals.footer?.[0]?.[3]).toBe(formatMoney(multiResult.finalCompensation));
-    expect(multiModel.finals.rows.some((row) => row[2] === "Dava Dışı")).toBe(true);
-    expect(multiModel.finals.rows.at(-1)).toEqual(["Ölüm ve cenaze giderleri", "—", "—", "25.000,00 TL"]);
+    // Normal hesapta dava dışı (Fatma) hak sahibi zarar / finals satırına girmez
+    expect(multiModel.finals.rows.some((row) => row[2] === "Dava Dışı")).toBe(false);
+    expect(multiResult.claimantLosses.some((c) => c.claimantStatus === "OUT_OF_CASE")).toBe(false);
+    expect(multiModel.finals.rows.at(-1)).toEqual(["Ölüm ve cenaze giderleri", "—", "—", "20.000,00 TL"]);
     expect(multiModel.shareDistribution.rows.some((row) => row[1] === "ÇOCUK (Mehmet Yılmaz)")).toBe(true);
   });
 

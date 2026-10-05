@@ -8,3 +8,7 @@ for (const folder of ["fonts", "assets"]) {
   const to = join(root, "dist", "reports", "trafficDeath", folder);
   if (existsSync(from)) cpSync(from, to, { recursive: true });
 }
+const mailAssets = join(root, "src", "mail", "assets");
+if (existsSync(mailAssets)) {
+  cpSync(mailAssets, join(root, "dist", "mail", "assets"), { recursive: true });
+}

@@ -2,11 +2,21 @@ import express from "express";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { authRouter } from "./routes/auth.js";
+import { adminRouter } from "./routes/admin.js";
+import { demoRouter } from "./routes/demo.js";
+import { salesSettingsRouter } from "./routes/salesSettings.js";
+import { readSalesMedia } from "./services/settings/salesMediaService.js";
 import { actuarialRouter } from "./routes/actuarial.js";
 import { reportRouter } from "./routes/report.js";
 import { calculationsRouter } from "./routes/calculations.js";
 import { savedCalculationsRouter } from "./routes/savedCalculations.js";
+import { pricingSurveyRouter } from "./routes/pricingSurvey.js";
+import { clientAnalyticsRouter } from "./routes/clientAnalytics.js";
+import { notificationsRouter } from "./routes/notifications.js";
+import { supportRouter } from "./routes/support.js";
 import { resolveJwtSecret } from "./middleware/authMiddleware.js";
+import { authRateLimit } from "./middleware/authRateLimit.js";
+import { internalLicenseRouter } from "./routes/internalLicense.js";
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
 
@@ -20,6 +30,16 @@ try {
 
 const app = express();
 
+// Railway / reverse-proxy arkasında doğru client IP (X-Forwarded-For)
+const trustProxyRaw = process.env.TRUST_PROXY;
+if (trustProxyRaw === "false" || trustProxyRaw === "0") {
+  app.set("trust proxy", false);
+} else if (trustProxyRaw && /^\d+$/.test(trustProxyRaw)) {
+  app.set("trust proxy", Number(trustProxyRaw));
+} else {
+  app.set("trust proxy", 1);
+}
+
 const allowedOrigins = (process.env.CORS_ORIGINS ?? "http://localhost:5173,http://localhost:5174")
   .split(",")
   .map((s) => s.trim())
@@ -28,7 +48,6 @@ const allowedOrigins = (process.env.CORS_ORIGINS ?? "http://localhost:5173,http:
 app.use(
   cors({
     origin(origin, callback) {
-      // Server-to-server / same-origin tools may omit Origin
       if (!origin) {
         callback(null, true);
         return;
@@ -56,21 +75,32 @@ if (nodeEnv === "production") {
   );
 }
 
-const authRateLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: "Too many authentication attempts. Try again later." },
-});
-
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "12mb" }));
 
 app.use("/auth/login", authRateLimit);
 app.use("/auth/register", authRateLimit);
 app.use("/auth/forgot-password", authRateLimit);
 app.use("/auth/reset-password", authRateLimit);
+app.use("/demo", demoRouter);
+app.use("/sales-settings", salesSettingsRouter);
+app.get("/sales-media/:id", async (req, res) => {
+  const media = await readSalesMedia(req.params.id);
+  const allowed = media && ["image/png", "image/jpeg", "image/webp"].includes(media.mimeType);
+  if (!media || !allowed) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader("Content-Type", media.mimeType);
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.send(media.data);
+});
+app.use("/internal/license", internalLicenseRouter);
 app.use("/auth", authRouter);
+app.use("/admin", adminRouter);
+app.use("/pricing-survey", pricingSurveyRouter);
+app.use("/analytics", clientAnalyticsRouter);
+app.use("/notifications", notificationsRouter);
+app.use("/support", supportRouter);
 app.use("/calculations/saved", savedCalculationsRouter);
 app.use("/calculations", calculationsRouter);
 app.use("/", actuarialRouter);
@@ -80,7 +110,6 @@ app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 
-// Generic error handler — stack trace döndürme
 app.use(
   (
     err: unknown,

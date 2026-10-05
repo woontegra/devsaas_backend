@@ -60,6 +60,28 @@ describe("JWT secret production safety", () => {
 
 describe("CalculationAccessService", () => {
   it("grants development access while payment system is not wired", async () => {
+    vi.resetModules();
+    vi.doMock("../services/subscriptionAccessService.js", () => ({
+      getUserAccessProfile: vi.fn(async () => ({
+        userId: "user-1",
+        email: "u@test.com",
+        name: null,
+        role: "USER",
+        status: "ACTIVE",
+        plan: "starter",
+        subscriptionActive: true,
+        subscriptionExpiresAt: null,
+        subscriptionStartsAt: null,
+        isTrial: false,
+        canSaveCalculation: true,
+        isDevelopmentAccess: true,
+        isAdmin: false,
+      })),
+      resolveCanSaveCalculation: vi.fn(),
+      resolveIsAdmin: vi.fn(),
+      SAVE_ENABLED_PLANS: new Set(["pro", "monthly", "yearly", "admin"]),
+      SINGLE_ACCOUNT_PLANS: new Set(["starter", "single", "free"]),
+    }));
     const { calculationAccessService } = await import("../services/calculationAccessService.js");
     const result = await calculationAccessService.assertCalculationAccess({
       userId: "user-1",

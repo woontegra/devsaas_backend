@@ -49,10 +49,12 @@ savedCalculationsRouter.post("/", authMiddleware, async (req, res) => {
   }
 
   try {
+    const type = body.draft.calculationType;
     const isNamedFileSave =
-      body.draft.calculationType === "TRAFFIC_DEATH" ||
-      (body.draft.calculationType === "TRAFFIC_INJURY" &&
-        typeof body.displayName === "string");
+      type === "TRAFFIC_DEATH" ||
+      type === "WORK_DEATH" ||
+      type === "WORK_INJURY" ||
+      (type === "TRAFFIC_INJURY" && typeof body.displayName === "string");
 
     if (isNamedFileSave) {
       const saved = await saveNamedCalculation({
@@ -104,11 +106,13 @@ savedCalculationsRouter.put("/:id", authMiddleware, async (req, res) => {
   if (
     !body.draft ||
     (body.draft.calculationType !== "TRAFFIC_DEATH" &&
-      body.draft.calculationType !== "TRAFFIC_INJURY")
+      body.draft.calculationType !== "TRAFFIC_INJURY" &&
+      body.draft.calculationType !== "WORK_DEATH" &&
+      body.draft.calculationType !== "WORK_INJURY")
   ) {
     res.status(400).json({
       code: "INVALID_BODY",
-      message: "TRAFFIC_DEATH veya TRAFFIC_INJURY draft zorunludur.",
+      message: "Geçerli hesap türü draft zorunludur.",
     });
     return;
   }

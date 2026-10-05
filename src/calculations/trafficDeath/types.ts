@@ -75,6 +75,101 @@ export interface TrafficDeathClaimantLoss {
   cascoPaymentDetails?: ClaimantUpdatedPaymentDetail[];
 }
 
+/** Garame açıkken: mahsup sonrası kalan zarar oranına göre kişi başı limit sorumluluk payı. */
+export interface TrafficDeathGarameResponsibilityShareRow {
+  claimantId: string;
+  claimantName: string;
+  relationLabel: string;
+  claimantStatus: "PLAINTIFF" | "OUT_OF_CASE" | "SYNTHETIC" | null;
+  /** Mahsup sonrası kalan zarar (garame matrahı). */
+  remainingLoss: number;
+  /** remainingLoss / totalRemainingLoss; toplam 0 ise 0. */
+  garameRatio: number;
+  /** İlgili sigorta türünün ortak kişi başı limiti. */
+  personLimit: number;
+  /** garameRatio × personLimit (yuvarlanmış). */
+  responsibilityShare: number;
+}
+
+export interface TrafficDeathGarameResponsibilityGroup {
+  totalRemainingLoss: number;
+  personLimit: number;
+  shares: TrafficDeathGarameResponsibilityShareRow[];
+}
+
+/** null = o sigorta türünde garame kapalı / bölüm gösterilmez. */
+export interface TrafficDeathGarameResponsibilityShares {
+  zmts: TrafficDeathGarameResponsibilityGroup | null;
+  casco: TrafficDeathGarameResponsibilityGroup | null;
+}
+
+/** Eğitim / yetiştirme gideri — ebeveyn (anne/baba) satırı. */
+export interface TrafficDeathEducationExpenseParent {
+  claimantId: string;
+  claimantName: string;
+  relation: "father" | "mother";
+}
+
+/** İşlemiş dönem — tarihsel net asgari ücret satırı. */
+export interface TrafficDeathEducationExpensePastPeriod {
+  startDate: string;
+  endDate: string;
+  netMinWage: number;
+  dailyWage: number;
+  dayCount: number;
+  periodExpense: number;
+  shareRate: number;
+  fatherRearingExpense: number;
+  motherRearingExpense: number;
+}
+
+/** İşleyecek dönem — %10 artış / %10 iskonto (KN) satırı. */
+export interface TrafficDeathEducationExpenseFuturePeriod {
+  startDate: string;
+  endDate: string;
+  dayCount: number;
+  /** Hesap tarihindeki yürürlükteki net asgari ücret (baz). */
+  netMinWage: number;
+  dailyWage: number;
+  kn: number;
+  discountFactor: number;
+  increasedExpense: number;
+  discountedExpense: number;
+  shareRate: number;
+  fatherRearingExpense: number;
+  motherRearingExpense: number;
+  periodIndex: number;
+}
+
+/**
+ * Eğitim gideri indirimi breakdown.
+ * finalCompensation'a otomatik bağlanmaz; UI/rapor motor çıktısını gösterir.
+ */
+export interface TrafficDeathEducationExpenseResult {
+  status: "READY" | "NO_END_DATE" | "INVALID_RANGE" | "NO_PARENTS" | "NO_MIN_WAGE";
+  /** Kaza / olay tarihi. */
+  startDate: string | null;
+  /** Öğrenimin bitirileceği tarih. */
+  endDate: string | null;
+  calculationDate: string | null;
+  shareRate: number;
+  father: TrafficDeathEducationExpenseParent | null;
+  mother: TrafficDeathEducationExpenseParent | null;
+  pastPeriods: TrafficDeathEducationExpensePastPeriod[];
+  futurePeriods: TrafficDeathEducationExpenseFuturePeriod[];
+  /** İşleyecek dönem baz net asgari ücret (hesap tarihi). */
+  futureBaseNetMinWage: number | null;
+  fatherPastTotal: number;
+  fatherFutureTotal: number;
+  fatherTotal: number;
+  motherPastTotal: number;
+  motherFutureTotal: number;
+  motherTotal: number;
+  pastPeriodExpenseTotal: number;
+  futurePeriodExpenseTotal: number;
+  periodExpenseTotal: number;
+}
+
 export interface ClaimantPaymentInterestSegment {
   startDate: string;
   endDate: string;
@@ -93,11 +188,20 @@ export interface ClaimantUpdatedPaymentDetail {
 }
 
 export interface TrafficDeathExpenseTotals {
+  /** Kusur sonrası hesaba dahil tedavi gideri. */
   preDeathTreatment: number;
+  /** Kusur sonrası hesaba dahil cenaze gideri. */
   funeralCost: number;
+  /** Eski nakil alanı; migrate sonrası her zaman 0. */
   transportCost: number;
+  /** Kusur sonrası hesaba dahil ek ölüm öncesi gider toplamı. */
   otherExpenses: number;
+  /** Kusur sonrası gider toplamı (finalCompensation’a eklenen). */
   total: number;
+  grossPreDeathTreatment?: number;
+  grossFuneralCost?: number;
+  grossOtherExpenses?: number;
+  grossTotal?: number;
 }
 
 export interface TrafficDeathCalculationResult {
@@ -145,6 +249,16 @@ export interface TrafficDeathCalculationResult {
     zmts: import("../trafficInjury/types.js").InsuranceDeductionGroup;
     casco: import("../trafficInjury/types.js").InsuranceDeductionGroup;
   };
+  /**
+   * ZMTS/Kasko garame sorumluluk payları (görüntüleme + breakdown).
+   * Mahsup sonrası kalan zararı veya finalCompensation’ı değiştirmez.
+   */
+  garameResponsibilityShares?: TrafficDeathGarameResponsibilityShares;
+  /**
+   * Eğitim / yetiştirme gideri breakdown.
+   * finalCompensation’a bu sürümde bağlanmaz.
+   */
+  educationExpenseDeduction?: TrafficDeathEducationExpenseResult;
   finalCompensation: number;
   warnings: string[];
 }

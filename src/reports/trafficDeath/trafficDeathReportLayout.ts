@@ -108,6 +108,54 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     push({ kind: "paragraph", text: model.marriage.message ?? "Evlenme ihtimali indirimi uygulanmamıştır." });
   }
 
+  if (
+    model.educationExpensePast ||
+    model.educationExpenseFuture ||
+    model.educationExpenseSummary ||
+    model.educationExpenseNote
+  ) {
+    push({ kind: "heading", text: "EĞİTİM / YETİŞTİRME GİDERİ HESABI" });
+    if (model.educationExpenseNote) {
+      push({ kind: "paragraph", text: model.educationExpenseNote });
+    }
+    if (model.educationExpensePast) {
+      push(
+        { kind: "caption", text: "İşlemiş Dönem" },
+        table(
+          model.educationExpensePast,
+          1,
+          [1.6, 1.05, 1.05, 0.55, 1.05, 0.55, 1.2, 1.2].slice(
+            0,
+            model.educationExpensePast.columns.length
+          )
+        )
+      );
+    }
+    if (model.educationExpenseFuture) {
+      push(
+        { kind: "caption", text: "İşleyecek Dönem (%10 artış / %10 iskonto)" },
+        table(
+          model.educationExpenseFuture,
+          1,
+          [1.4, 0.45, 0.9, 0.85, 0.85, 1.0, 1.05, 0.45, 1.1, 1.1].slice(
+            0,
+            model.educationExpenseFuture.columns.length
+          )
+        )
+      );
+    }
+    if (model.educationExpenseSummary) {
+      push(
+        { kind: "caption", text: "Yetiştirme Gideri Özeti" },
+        table(
+          model.educationExpenseSummary,
+          1,
+          [1.4, 1.4, 1.4].slice(0, model.educationExpenseSummary.columns.length)
+        )
+      );
+    }
+  }
+
   push({ kind: "heading", text: "9. SİGORTA VE KASKO MAHSUP HESABI" });
   if (model.insuranceEmpty) push({ kind: "paragraph", text: model.insuranceEmpty });
   for (const payment of model.insurance) {
@@ -139,14 +187,13 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
           },
           2,
           [1, 1, 0.6, 0.7, 1.1]
-        ),
-        ...payment.segments.map((segment): ReportBlock => ({ kind: "paragraph", text: segment.formula, formula: true }))
+        )
       );
     }
     paymentBlocks.push(
-      { kind: "paragraph", text: payment.totalInterest, formula: true },
-      { kind: "paragraph", text: payment.principalLine, formula: true },
-      { kind: "paragraph", text: payment.updatedLine, formula: true, bold: true }
+      { kind: "paragraph", text: payment.totalInterest },
+      { kind: "paragraph", text: payment.principalLine },
+      { kind: "paragraph", text: payment.updatedLine, bold: true }
     );
     push({ kind: "group", blocks: paymentBlocks });
   }

@@ -95,7 +95,6 @@ export interface InsuranceSegmentLine {
   days: string;
   rate: string;
   interest: string;
-  formula: string;
 }
 
 export interface InsurancePaymentBlock {
@@ -141,6 +140,11 @@ export interface TrafficDeathReportModel {
   marriage: MarriageReport;
   insurance: InsurancePaymentBlock[];
   insuranceEmpty: string | null;
+  /** Öğrenim bitiş tarihi girilmişse yetiştirme gideri tabloları. */
+  educationExpensePast: ReportGrid | null;
+  educationExpenseFuture: ReportGrid | null;
+  educationExpenseSummary: ReportGrid | null;
+  educationExpenseNote: string | null;
   lossCalculation: ReportGrid;
   lossInsurance: ReportGrid;
   otherItems: Array<[string, string]> | null;
@@ -170,10 +174,6 @@ function todayTr(now = new Date()): string {
 
 function moneyOperand(value: number): string {
   return value.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function rateOperand(value: number): string {
-  return value.toLocaleString("tr-TR", { maximumFractionDigits: 2 });
 }
 
 function ratePoint(value: number): string {
@@ -528,7 +528,171 @@ export function buildTrafficDeathReportModel(
           formulas: [],
         };
 
-  const yearBasisLabel = (36000).toLocaleString("tr-TR");
+  const educationExpenseResult = result.educationExpenseDeduction;
+  const educationReady =
+    educationExpenseResult?.status === "READY" &&
+    (educationExpenseResult.pastPeriods.length > 0 ||
+      educationExpenseResult.futurePeriods.length > 0);
+
+  const educationExpensePast: ReportGrid | null =
+    educationReady && educationExpenseResult!.pastPeriods.length > 0
+      ? {
+          columns: [
+            "Yıllar",
+            "Asgari Ücret",
+            "Günlük Ücret",
+            "Gün",
+            "Dönem Gideri",
+            "Pay %",
+            ...(educationExpenseResult!.father
+              ? [`${educationExpenseResult!.father.claimantName} Yetiştirme Gideri`]
+              : []),
+            ...(educationExpenseResult!.mother
+              ? [`${educationExpenseResult!.mother.claimantName} Yetiştirme Gideri`]
+              : []),
+          ],
+          rows: educationExpenseResult!.pastPeriods.map((row) => [
+            periodRange(row.startDate, row.endDate),
+            formatMoney(row.netMinWage),
+            formatMoney(row.dailyWage),
+            String(row.dayCount),
+            formatMoney(row.periodExpense),
+            `%${Math.round(row.shareRate * 100)}`,
+            ...(educationExpenseResult!.father ? [formatMoney(row.fatherRearingExpense)] : []),
+            ...(educationExpenseResult!.mother ? [formatMoney(row.motherRearingExpense)] : []),
+          ]),
+          footer: [
+            [
+              "İŞLEMİŞ TOPLAM",
+              "",
+              "",
+              "",
+              formatMoney(educationExpenseResult!.pastPeriodExpenseTotal),
+              "",
+              ...(educationExpenseResult!.father
+                ? [formatMoney(educationExpenseResult!.fatherPastTotal)]
+                : []),
+              ...(educationExpenseResult!.mother
+                ? [formatMoney(educationExpenseResult!.motherPastTotal)]
+                : []),
+            ],
+          ],
+        }
+      : null;
+
+  const educationExpenseFuture: ReportGrid | null =
+    educationReady && educationExpenseResult!.futurePeriods.length > 0
+      ? {
+          columns: [
+            "Yıllar",
+            "Gün",
+            "Günlük Ücret",
+            "KN",
+            "1/KN",
+            "Artırılmış Gider",
+            "İskontolu Dönem Gideri",
+            "Pay %",
+            ...(educationExpenseResult!.father
+              ? [`${educationExpenseResult!.father.claimantName} Yetiştirme Gideri`]
+              : []),
+            ...(educationExpenseResult!.mother
+              ? [`${educationExpenseResult!.mother.claimantName} Yetiştirme Gideri`]
+              : []),
+          ],
+          rows: educationExpenseResult!.futurePeriods.map((row) => [
+            periodRange(row.startDate, row.endDate),
+            String(row.dayCount),
+            formatMoney(row.dailyWage),
+            formatKn8(row.kn),
+            formatKn8(row.discountFactor),
+            formatMoney(row.increasedExpense),
+            formatMoney(row.discountedExpense),
+            `%${Math.round(row.shareRate * 100)}`,
+            ...(educationExpenseResult!.father ? [formatMoney(row.fatherRearingExpense)] : []),
+            ...(educationExpenseResult!.mother ? [formatMoney(row.motherRearingExpense)] : []),
+          ]),
+          footer: [
+            [
+              "İŞLEYECEK TOPLAM",
+              "",
+              "",
+              "",
+              "",
+              "",
+              formatMoney(educationExpenseResult!.futurePeriodExpenseTotal),
+              "",
+              ...(educationExpenseResult!.father
+                ? [formatMoney(educationExpenseResult!.fatherFutureTotal)]
+                : []),
+              ...(educationExpenseResult!.mother
+                ? [formatMoney(educationExpenseResult!.motherFutureTotal)]
+                : []),
+            ],
+          ],
+        }
+      : null;
+
+  const educationExpenseSummary: ReportGrid | null = educationReady
+    ? {
+        columns: [
+          "Özet",
+          ...(educationExpenseResult!.father
+            ? [`${educationExpenseResult!.father.claimantName} Yetiştirme Gideri`]
+            : []),
+          ...(educationExpenseResult!.mother
+            ? [`${educationExpenseResult!.mother.claimantName} Yetiştirme Gideri`]
+            : []),
+        ],
+        rows: [
+          [
+            "İşlemiş Dönem",
+            ...(educationExpenseResult!.father
+              ? [formatMoney(educationExpenseResult!.fatherPastTotal)]
+              : []),
+            ...(educationExpenseResult!.mother
+              ? [formatMoney(educationExpenseResult!.motherPastTotal)]
+              : []),
+          ],
+          [
+            "İşleyecek Dönem",
+            ...(educationExpenseResult!.father
+              ? [formatMoney(educationExpenseResult!.fatherFutureTotal)]
+              : []),
+            ...(educationExpenseResult!.mother
+              ? [formatMoney(educationExpenseResult!.motherFutureTotal)]
+              : []),
+          ],
+          [
+            "Toplam",
+            ...(educationExpenseResult!.father
+              ? [formatMoney(educationExpenseResult!.fatherTotal)]
+              : []),
+            ...(educationExpenseResult!.mother
+              ? [formatMoney(educationExpenseResult!.motherTotal)]
+              : []),
+          ],
+        ],
+      }
+    : null;
+
+  const educationExpenseNote =
+    educationReady
+      ? [
+          `Kaza: ${formatDateIso(educationExpenseResult!.startDate)} · Hesap: ${formatDateIso(educationExpenseResult!.calculationDate)} · Öğrenim bitiş: ${formatDateIso(educationExpenseResult!.endDate)}.`,
+          educationExpensePast
+            ? "İşlemiş dönem: tarihsel net asgari ücret / 30 × gün × %5 (anne ve baba ayrı)."
+            : null,
+          educationExpenseFuture
+            ? `İşleyecek dönem: hesap tarihi net asgari ücreti baz alınarak mevcut %10 artış / %10 iskonto (KN) motoru${educationExpenseResult!.futureBaseNetMinWage != null ? ` (baz ${formatMoney(educationExpenseResult!.futureBaseNetMinWage)})` : ""}.`
+            : null,
+          "Bu tutarlar nihai zarara bu sürümde otomatik mahsup edilmez.",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : educationExpenseResult?.status === "INVALID_RANGE"
+        ? "Öğrenimin bitirileceği tarih kaza tarihinden önce olduğu için (veya kaza/hesap tarihi geçersiz) yetiştirme gideri hesaplanmamıştır."
+        : null;
+
   const insurance: InsurancePaymentBlock[] = result.claimantLosses.flatMap((row) => {
     const name = claimantLabel(row.claimantName, row.relationLabel);
     const blocks = [
@@ -548,11 +712,10 @@ export function buildTrafficDeathReportModel(
         days: String(segment.calendarDayCount),
         rate: formatPercent(segment.annualRatePercent),
         interest: formatMoney(segment.interestAmount),
-        formula: `${moneyOperand(detail.principal)} × ${segment.calendarDayCount} × ${rateOperand(segment.annualRatePercent)} / ${yearBasisLabel} = ${moneyOperand(segment.interestAmount)} TL`,
       })),
       totalInterest: `Toplam Faiz: ${moneyOperand(detail.legalInterestAmount)} TL`,
       principalLine: `Ana Ödeme: ${moneyOperand(detail.principal)} TL`,
-      updatedLine: `Güncellenmiş Ödeme: ${moneyOperand(detail.principal)} + ${moneyOperand(detail.legalInterestAmount)} = ${moneyOperand(detail.updatedAmount)} TL`,
+      updatedLine: `Güncellenmiş Ödeme: ${moneyOperand(detail.updatedAmount)} TL`,
     }));
   });
 
@@ -572,10 +735,21 @@ export function buildTrafficDeathReportModel(
   ]);
 
   const otherItems: Array<[string, string]> = [];
-  positiveMoney("Ölüm öncesi tedavi giderleri", result.deathExpenses.preDeathTreatment, otherItems);
-  positiveMoney("Diğer ölüm öncesi giderler", result.deathExpenses.otherExpenses, otherItems);
-  positiveMoney("Cenaze giderleri", result.deathExpenses.funeralCost, otherItems);
-  positiveMoney("Cenaze nakil giderleri", result.deathExpenses.transportCost, otherItems);
+  positiveMoney("Ölüm öncesi tedavi giderleri (kusur sonrası)", result.deathExpenses.preDeathTreatment, otherItems);
+  positiveMoney("Diğer ölüm öncesi giderler (kusur sonrası)", result.deathExpenses.otherExpenses, otherItems);
+  positiveMoney("Cenaze giderleri (kusur sonrası)", result.deathExpenses.funeralCost, otherItems);
+  if ((result.deathExpenses.grossTotal ?? 0) > 0 || result.deathExpenses.total > 0) {
+    const rate = result.deceasedFaultRate;
+    const included = Math.round((100 - Math.max(0, Math.min(100, rate))) * 100) / 100;
+    const rateLabel = Number.isInteger(rate) ? String(rate) : rate.toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+    const includedLabel = Number.isInteger(included)
+      ? String(included)
+      : included.toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+    otherItems.push([
+      "Kusur uygulaması",
+      `Müteveffanın %${rateLabel} kusur oranı düşülerek giderlerin %${includedLabel}'i hesaplamaya dahil edilmiştir.`,
+    ]);
+  }
   positiveMoney("Peşin sermaye değeri (kusur sonrası mahsup)", result.psdDeductibleAfterFault, otherItems);
 
   const finalRows = result.claimantLosses.map((row) => [
@@ -634,6 +808,10 @@ export function buildTrafficDeathReportModel(
     marriage: marriageReport,
     insurance,
     insuranceEmpty: insurance.length === 0 ? "Hak sahibine bağlı ZMTS veya kasko ödemesi bulunmamaktadır." : null,
+    educationExpensePast,
+    educationExpenseFuture,
+    educationExpenseSummary,
+    educationExpenseNote,
     lossCalculation: {
       columns: ["Hak Sahibi", "İşlemiş", "İşleyecek", "Toplam", "Kusur Sonrası", "Evlenme İndirimi Sonrası"],
       rows: lossCalculationRows,

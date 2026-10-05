@@ -7,15 +7,74 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  PASSIVE
+  SUSPENDED
+}
+
+enum SessionEndReason {
+  LOGOUT
+  TIMEOUT
+  REVOKED
+  UNKNOWN
+}
+
+enum ClientType {
+  WEB
+  MOBILE
+  DESKTOP
+  UNKNOWN
+}
+
 model User {
-  id                String             @id @default(cuid())
-  email             String             @unique
-  passwordHash      String
-  createdAt         DateTime           @default(now())
-  subscriptions       Subscription[]
-  cases               Case[]
-  savedCalculations   SavedCalculation[]
-  passwordResetTokens PasswordResetToken[]
+  id                  String             @id @default(cuid())
+  email               String             @unique
+  passwordHash        String
+  name                String?
+  role                UserRole           @default(USER)
+  status              UserStatus         @default(ACTIVE)
+  /// Gelecek kredili paket + trial kalan kredi
+  creditBalance       Int                @default(0)
+  /// Trial başlangıç kredisi (admin artışları dahil granted toplamı)
+  trialCreditsGranted Int?
+  /// Demo duplicate — E.164 benzeri +90XXXXXXXXXX
+  phoneNormalized     String?            @unique
+  firstLoginAt        DateTime?
+  lastLoginAt         DateTime?
+  lastSeenAt          DateTime?
+  adminNote           String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  deletedAt           DateTime?
+
+  subscriptions           Subscription[]
+  cases                   Case[]
+  savedCalculations       SavedCalculation[]
+  trialCreditConsumptions TrialCreditConsumption[]
+  passwordResetTokens     PasswordResetToken[]
+  sessions                UserSession[]
+  analyticsEvents         AnalyticsEvent[]
+  adminAuditLogs          AdminAuditLog[]        @relation("AdminActor")
+  pricingSurveyResponse   PricingSurveyResponse?
+  notificationReads       NotificationRead[]
+  notificationDismissals  NotificationDismissal[]
+  authoredNotifications   Notification[]          @relation("NotificationAuthor")
+  receivedNotifications   Notification[]          @relation("NotificationRecipient")
+  supportTickets          SupportTicket[]
+  supportMessages         SupportMessage[]
+  licenseProvisions       LicenseProvision[]
+
+  @@index([role, status])
+  @@index([createdAt])
+  @@index([lastLoginAt])
+  @@index([lastSeenAt])
+  @@index([deletedAt])
 }
 
 /// Tek kullanımlık şifre sıfırlama. Ham token saklanmaz.
@@ -35,8 +94,17 @@ model Subscription {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  plan      String   // starter | single | pro | monthly | yearly | admin
+  /// Yeni: credit | monthly | yearly. Eski: starter | single | free | pro | admin (legacy, dönüştürülmedi)
+  plan      String
+  startsAt  DateTime @default(now())
   expiresAt DateTime
+  isTrial   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, expiresAt(sort: Desc)])
+  @@index([isTrial])
+  @@index([plan])
 }
 
 /// Legacy opaque save — yeni akış SavedCalculation kullanır
@@ -63,10 +131,298 @@ model SavedCalculation {
   inputSnapshotJson      Json
   resultSnapshotJson     Json?
   status                 String    @default("COMPLETED")
+  /// Legacy: dosya başına eski tek-tüketim işareti (yeni akış TrialCreditConsumption kullanır)
+  trialCreditConsumedAt  DateTime?
   lastOpenedAt           DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
+  analyticsEvents        AnalyticsEvent[]
+
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, updatedAt(sort: Desc)])
+  @@index([calculationType, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+/// Demo kredi ledger — userId+type+calculationId+inputFingerprint başına en fazla 1 tüketim
+model TrialCreditConsumption {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  calculationType  String
+  calculationId    String
+  inputFingerprint String
+  consumedAt       DateTime @default(now())
+
+  @@unique([userId, calculationType, calculationId, inputFingerprint], name: "TrialCreditConsumption_idempotency_key")
+  @@index([userId, consumedAt(sort: Desc)])
+  @@index([calculationId])
+}
+
+model UserSession {
+  id           String            @id @default(cuid())
+  userId       String
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startedAt    DateTime          @default(now())
+  lastSeenAt   DateTime          @default(now())
+  endedAt      DateTime?
+  endReason    SessionEndReason?
+  ip           String?
+  userAgent    String?
+  browser      String?
+  os           String?
+  clientType   ClientType        @default(UNKNOWN)
+  geoCountry   String?
+  geoRegion    String?
+  geoCity      String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  analyticsEvents AnalyticsEvent[]
+
+  @@index([userId, startedAt(sort: Desc)])
+  @@index([startedAt])
+  @@index([lastSeenAt])
+  @@index([endedAt])
+  @@index([geoCountry])
+  @@index([geoCity])
+  @@index([clientType])
+}
+
+model AnalyticsEvent {
+  id            String            @id @default(cuid())
+  userId        String?
+  user          User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  sessionId     String?
+  session       UserSession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  calculationId String?
+  calculation   SavedCalculation? @relation(fields: [calculationId], references: [id], onDelete: SetNull)
+  type          String
+  occurredAt    DateTime          @default(now())
+  props         Json?
+
+  @@index([userId, occurredAt(sort: Desc)])
+  @@index([type, occurredAt(sort: Desc)])
+  @@index([sessionId])
+  @@index([calculationId])
+  @@index([occurredAt])
+}
+
+model AdminAuditLog {
+  id          String   @id @default(cuid())
+  adminUserId String
+  admin       User     @relation("AdminActor", fields: [adminUserId], references: [id], onDelete: Cascade)
+  action      String
+  targetType  String
+  targetId    String?
+  occurredAt  DateTime @default(now())
+  metadata    Json?
+
+  @@index([adminUserId, occurredAt(sort: Desc)])
+  @@index([action, occurredAt(sort: Desc)])
+  @@index([targetType, targetId])
+  @@index([occurredAt])
+}
+
+/// Uygulama ayarları (feature flag vb.) — key/value
+model AppSetting {
+  key       String   @id
+  valueJson Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Test/trial fiyat anketi cevabı — kullanıcı başına en fazla bir kayıt
+model PricingSurveyResponse {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  monthlyPriceSuggested Int
+  yearlyPriceSuggested  Int
+  /// YES | MAYBE | NO
+  purchaseIntent        String
+  comment               String?
+  submittedAt           DateTime @default(now())
+  createdAt             DateTime @default(now())
+
+  @@index([submittedAt])
+  @@index([purchaseIntent])
+}
+
+enum NotificationType {
+  UPDATE
+  ANNOUNCEMENT
+  IMPORTANT
+}
+
+enum NotificationAudience {
+  ALL
+  TRIAL
+  PAID
+}
+
+enum NotificationStatus {
+  DRAFT
+  PUBLISHED
+  INACTIVE
+}
+
+/// Yayın bildirimi — okunma kullanıcı bazlı NotificationRead'de
+model Notification {
+  id          String               @id @default(cuid())
+  title       String
+  summary     String
+  content     String
+  type        NotificationType
+  audience    NotificationAudience
+  version     String?
+  isCritical  Boolean              @default(false)
+  status      NotificationStatus   @default(DRAFT)
+  publishedAt DateTime?
+  createdById String?
+  createdBy   User?                @relation("NotificationAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  /// Doluysa yayın hedef kitlesi yerine yalnızca bu kullanıcı görür
+  recipientUserId String?
+  recipient       User?            @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: Cascade)
+  /// Uygulama içi yol, ör. /support/AKT-000123
+  linkPath        String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  reads       NotificationRead[]
+  dismissals  NotificationDismissal[]
+
+  @@index([status, publishedAt])
+  @@index([audience, status, publishedAt])
+  @@index([type, status])
+  @@index([recipientUserId, status, publishedAt])
+}
+
+/// Kullanıcı bazlı okundu — (notificationId, userId) tekil
+model NotificationRead {
+  id             String       @id @default(cuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime     @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId, readAt])
+}
+
+/// Kritik banner kapatma — okundu değildir
+model NotificationDismissal {
+  id             String       @id @default(cuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dismissedAt    DateTime     @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId])
+}
+
+enum SupportCategory {
+  CALCULATION
+  TECHNICAL
+  LICENSE
+  SUGGESTION
+  OTHER
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_REVIEW
+  WAITING_FOR_USER
+  ANSWERED
+  RESOLVED
+  CLOSED
+}
+
+enum SupportAuthorRole {
+  USER
+  STAFF
+}
+
+/// Destek talebi — numara AKT-000123 biçiminde gösterilir
+model SupportTicket {
+  id             String              @id @default(cuid())
+  number         Int                 @unique @default(autoincrement())
+  userId         String
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category       SupportCategory
+  subject        String
+  status         SupportTicketStatus @default(OPEN)
+  /// Kullanıcı mesajı admin tarafından henüz görülmediyse
+  awaitingStaff  Boolean             @default(true)
+  /// Admin cevabı kullanıcı tarafından henüz görülmediyse
+  awaitingUser   Boolean             @default(false)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  lastActivityAt DateTime            @default(now())
+
+  messages SupportMessage[]
+
+  @@index([userId, lastActivityAt])
+  @@index([status, lastActivityAt])
+  @@index([category, status])
+  @@index([awaitingStaff, lastActivityAt])
+  @@index([userId, awaitingUser])
+}
+
+model SupportMessage {
+  id         String            @id @default(cuid())
+  ticketId   String
+  ticket     SupportTicket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId   String
+  author     User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorRole SupportAuthorRole
+  body       String
+  createdAt  DateTime          @default(now())
+
+  attachments SupportAttachment[]
+
+  @@index([ticketId, createdAt])
+}
+
+model SupportAttachment {
+  id        String         @id @default(cuid())
+  messageId String
+  message   SupportMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  fileName  String
+  mimeType  String
+  sizeBytes Int
+  data      Bytes
+  createdAt DateTime       @default(now())
+
+  @@index([messageId])
+}
+
+/// Lisans sunucusu AKTUERYA_SAAS siparişi. externalOrderId ikinci kez süreyi uzatmaz.
+model LicenseProvision {
+  id              String   @id @default(cuid())
+  externalOrderId String   @unique
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptionId  String
+  plan            String
+  /// CREATED | CONVERTED | RENEWED
+  result          String
+  startsAt        DateTime
+  expiresAt       DateTime
+  paidAt          DateTime
+  createdAt       DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Demo talep kimlik defteri — email ve telefon ayrı unique (race-safe)
+model DemoIdentity {
+  id              String   @id @default(cuid())
+  emailNormalized String   @unique
+  phoneNormalized String   @unique
+  userId          String?  @unique
+  createdAt       DateTime @default(now())
 }

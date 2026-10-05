@@ -22,9 +22,24 @@ import {
 } from "../reports/trafficDeath/trafficDeathReportModel.js";
 import { generateTrafficDeathWordReport } from "../reports/trafficDeath/trafficDeathWordReport.js";
 import { generateTrafficDeathPdfReport } from "../reports/trafficDeath/trafficDeathPdfReport.js";
+import { AnalyticsEventType } from "../services/analytics/eventTypes.js";
+import { trackEventAsync } from "../services/analytics/trackEvent.js";
+import {
+  finalizeTrialCreditAfterSuccessfulRun,
+  prepareTrialCreditForRun,
+  trialErrorHttpPayload,
+} from "../services/trial/trialRunCreditService.js";
+import { TrialEntitlementError } from "../services/trial/trialEntitlementService.js";
 
 export const calculationsRouter = Router();
 
+function readClientCalculationId(req: import("express").Request): string | null {
+  const header = req.header("x-aktuerya-calculation-id");
+  if (typeof header === "string" && header.trim()) return header.trim();
+  const bodyId = (req.body as { calculationId?: unknown })?.calculationId;
+  if (typeof bodyId === "string" && bodyId.trim()) return bodyId.trim();
+  return null;
+}
 function respondAccessDenied(
   res: import("express").Response,
   access: Awaited<ReturnType<typeof calculationAccessService.assertCalculationAccess>>
@@ -143,18 +158,96 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
     return;
   }
 
+  if (draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "TRAFFIC_DEATH") {
+    // WORK_* motor bağlandığında trial kapısı aynı prepare/finalize yoluna alınacak.
+    res.status(501).json({
+      code: "CALCULATION_ENGINE_NOT_BOUND",
+      message: "Bu hesap türü için motor henüz bağlanmamıştır.",
+    });
+    return;
+  }
+
+  const clientCalcId = readClientCalculationId(req);
+
+  let trialPrep: Awaited<ReturnType<typeof prepareTrialCreditForRun>>;
+  try {
+    // Ücretli kullanıcıda calculationId zorunlu değil; demo'da fingerprint idempotency için zorunlu.
+    const { getTrialEntitlement } = await import("../services/trial/trialEntitlementService.js");
+    const ent = await getTrialEntitlement(userId);
+    if (ent.isTrial) {
+      if (!clientCalcId) {
+        res.status(400).json({
+          code: "CALCULATION_ID_REQUIRED",
+          message: "Hesaplama kimliği gerekli.",
+          error: "Hesaplama kimliği gerekli.",
+        });
+        return;
+      }
+      trialPrep = await prepareTrialCreditForRun({
+        userId,
+        calculationId: clientCalcId,
+        calculationType: draft.calculationType,
+        draft,
+      });
+    } else {
+      trialPrep = {
+        isTrial: false,
+        calculationId: clientCalcId ?? "",
+        inputFingerprint: "",
+        alreadyConsumed: false,
+        mustConsumeOnSuccess: false,
+      };
+    }
+  } catch (e) {
+    if (e instanceof TrialEntitlementError) {
+      res.status(e.status).json(trialErrorHttpPayload(e));
+      return;
+    }
+    throw e;
+  }
+
+  const accessPayload = {
+    code: access.code,
+    inputHash: access.inputHash,
+    calculationHashVersion: access.calculationHashVersion,
+  };
+
+  async function attachTrialAndRespond(
+    status: number,
+    payload: Record<string, unknown>
+  ): Promise<void> {
+    try {
+      const fin = await finalizeTrialCreditAfterSuccessfulRun({
+        userId: userId!,
+        calculationId: trialPrep.calculationId || clientCalcId || "noop",
+        calculationType: draft.calculationType,
+        inputFingerprint: trialPrep.inputFingerprint,
+        mustConsumeOnSuccess: trialPrep.mustConsumeOnSuccess,
+      });
+      res.status(status).json({
+        ...payload,
+        calculationId: trialPrep.calculationId || undefined,
+        inputFingerprint: trialPrep.inputFingerprint || undefined,
+        trial: fin.trial,
+        trialCreditConsumed: fin.consumed,
+      });
+    } catch (e) {
+      if (e instanceof TrialEntitlementError) {
+        res.status(e.status).json(trialErrorHttpPayload(e));
+        return;
+      }
+      throw e;
+    }
+  }
+
   if (draft.calculationType === "TRAFFIC_INJURY") {
     const injuryDraft = draft as TrafficInjuryDraft;
     const result = calculateTrafficInjury(injuryDraft);
-    res.status(200).json({
+    await attachTrialAndRespond(200, {
       valid: true,
       warnings: [...validation.warnings, ...result.warnings.map((m) => ({ code: "ENGINE", message: m }))],
       result,
-      access: {
-        code: access.code,
-        inputHash: access.inputHash,
-        calculationHashVersion: access.calculationHashVersion,
-      },
+      access: accessPayload,
     });
     return;
   }
@@ -163,18 +256,14 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
     try {
       const deathDraft = draft as TrafficDeathDraft;
       const result = calculateTrafficDeath(deathDraft);
-      res.status(200).json({
+      await attachTrialAndRespond(200, {
         valid: true,
         warnings: [
           ...validation.warnings,
           ...result.warnings.map((m) => ({ code: "ENGINE", message: m })),
         ],
         result,
-        access: {
-          code: access.code,
-          inputHash: access.inputHash,
-          calculationHashVersion: access.calculationHashVersion,
-        },
+        access: accessPayload,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Ölüm hesap motoru çalıştırılamadı.";
@@ -246,6 +335,12 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
       if (access.inputHash) {
         res.setHeader("X-Input-Hash", access.inputHash);
       }
+      trackEventAsync({
+        type: AnalyticsEventType.REPORT_CREATED,
+        userId,
+        sessionId: (req as AuthRequest).user?.sid,
+        props: { calculationType: "TRAFFIC_DEATH", format },
+      });
       res.send(buffer);
     } catch (err) {
       console.error("[calculations/report]", err instanceof Error ? err.message : err);
@@ -273,6 +368,12 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
     if (access.inputHash) {
       res.setHeader("X-Input-Hash", access.inputHash);
     }
+    trackEventAsync({
+      type: AnalyticsEventType.REPORT_CREATED,
+      userId,
+      sessionId: (req as AuthRequest).user?.sid,
+      props: { calculationType: "TRAFFIC_INJURY", format: "docx" },
+    });
     res.send(buffer);
   } catch (err) {
     console.error("[calculations/report]", err instanceof Error ? err.message : err);

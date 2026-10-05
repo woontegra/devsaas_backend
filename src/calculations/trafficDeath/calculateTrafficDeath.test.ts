@@ -1116,18 +1116,18 @@ describe("TRAFFIC_DEATH hak sahibi ZMTS ve Kasko mahsubu", () => {
     const updated = accrueClaimantLegalPayment(350000, "2024-01-01", "2024-04-10", [
       { startDate: "2020-01-01", endDate: null, annualRatePercent: 10 },
     ]);
-    expect(updated.legalInterestAmount).toBe(roundMoney((350000 * 100 * 10) / 36000));
+    expect(updated.legalInterestAmount).toBe(roundMoney((350000 * 100 * 10) / 36500));
     expect(updated.updatedAmount).toBe(roundMoney(350000 + updated.legalInterestAmount));
     expect(updated.interestSegments).toHaveLength(1);
     expect(updated.interestSegments[0]?.calendarDayCount).toBe(100);
     expect(updated.interestSegments[0]?.interestAmount).toBe(updated.legalInterestAmount);
 
     const crossed = accrueClaimantLegalPayment(360000, "2024-05-01", "2024-06-15");
-    const firstPeriod = roundMoney((360000 * 9 * 31) / 36000);
-    const secondPeriod = roundMoney((360000 * 24 * 14) / 36000);
+    const firstPeriod = roundMoney((360000 * 9 * 31) / 36500);
+    const secondPeriod = roundMoney((360000 * 24 * 14) / 36500);
     expect(crossed.interestSegments).toHaveLength(2);
     expect(crossed.legalInterestAmount).toBe(roundMoney(firstPeriod + secondPeriod));
-    expect(crossed.legalInterestAmount).not.toBe(roundMoney((360000 * 9 * 45) / 36000));
+    expect(crossed.legalInterestAmount).not.toBe(roundMoney((360000 * 9 * 45) / 36500));
     expect(crossed.updatedAmount).toBe(roundMoney(360000 + crossed.legalInterestAmount));
   });
 
@@ -1266,5 +1266,134 @@ describe("TRAFFIC_DEATH hak sahibi ZMTS ve Kasko mahsubu", () => {
     expect(spouse?.lossAfterInsurancePayments).toBe(0);
     expect(result.totalAfterClaimantInsurance).toBe(0);
     expect(result.finalCompensation).toBe(result.deathExpenses.total);
+  });
+
+  it("normal hesapta dava dışı kişileri zarar kartı/toplam/finalden çıkarır; pay oranlarında tutar", () => {
+    const draft = baseDraft({
+      beneficiaries: [
+        {
+          id: "a",
+          fullName: "Ayşe",
+          relation: "spouse",
+          birthDate: "1975-01-01",
+          gender: "female",
+          claimantStatus: "PLAINTIFF",
+        },
+        {
+          id: "b",
+          fullName: "Mehmet",
+          relation: "child",
+          birthDate: "2010-01-01",
+          gender: "male",
+          claimantStatus: "PLAINTIFF",
+        },
+        {
+          id: "c",
+          fullName: "Fatma",
+          relation: "mother",
+          birthDate: "1950-01-01",
+          gender: "female",
+          claimantStatus: "OUT_OF_CASE",
+        },
+        {
+          id: "d",
+          fullName: "Ali",
+          relation: "father",
+          birthDate: "1948-01-01",
+          gender: "male",
+          claimantStatus: "OUT_OF_CASE",
+        },
+      ],
+      deceasedFamilyInfo: {
+        maritalStatus: "MARRIED",
+        militaryStatus: "COMPLETED",
+        militaryServiceStartDate: "1990-01-01",
+        militaryServiceDurationMonths: 12,
+        educationStatus: "graduate",
+        hasChildren: true,
+        childrenCount: 1,
+        children: [{ id: "ch1", gender: "male", educationLevel: "high" }],
+      },
+    });
+    const normal = calculateTrafficDeath(draft);
+    expect(normal.claimantLosses.map((c) => c.claimantId).sort()).toEqual(["a", "b"]);
+    expect(normal.claimantLosses.every((c) => c.claimantStatus === "PLAINTIFF")).toBe(true);
+    expect(normal.processedPeriods.some((r) => r.claimantStatus === "OUT_OF_CASE")).toBe(true);
+    const plaintiffPeriodSum = roundMoney(
+      [...normal.processedPeriods, ...normal.futurePeriods]
+        .filter((r) => r.claimantStatus === "PLAINTIFF")
+        .reduce((s, r) => s + r.periodDamage, 0)
+    );
+    expect(normal.totalSupportLoss).toBe(plaintiffPeriodSum);
+    expect(normal.totalSupportLoss).toBe(
+      roundMoney(normal.claimantLosses.reduce((s, c) => s + c.totalLoss, 0))
+    );
+
+    const plaintiffsOnly = calculateTrafficDeath(
+      baseDraft({
+        beneficiaries: draft.beneficiaries!.filter((b) => b.claimantStatus === "PLAINTIFF"),
+        deceasedFamilyInfo: draft.deceasedFamilyInfo,
+      })
+    );
+    // Pay oranları dava dışı ile değiştiği için total farklı olabilir; kart kimlikleri davacı olmalı
+    expect(plaintiffsOnly.claimantLosses.every((c) => c.claimantStatus === "PLAINTIFF")).toBe(true);
+
+    const garame = calculateTrafficDeath({
+      ...draft,
+      zmtsPayments: [
+        {
+          id: "z",
+          paymentDate: "2023-01-01",
+          paymentAmount: 1000,
+          liabilityLimit: 0,
+          garameEnabled: true,
+          deathGarameRows: [
+            {
+              claimantId: "a",
+              claimantStatus: "PLAINTIFF",
+              claimantRelation: "spouse",
+              paymentDate: "2023-06-01",
+              paymentAmount: 400,
+            },
+            {
+              claimantId: "c",
+              claimantStatus: "OUT_OF_CASE",
+              claimantRelation: "mother",
+              paymentDate: "2023-06-01",
+              paymentAmount: 300,
+            },
+            {
+              claimantId: "d",
+              claimantStatus: "OUT_OF_CASE",
+              claimantRelation: "father",
+              paymentDate: "2023-06-01",
+              paymentAmount: 300,
+            },
+          ],
+        },
+      ],
+    });
+    expect(garame.claimantLosses.map((c) => c.claimantId).sort()).toEqual(["a", "b", "c", "d"]);
+    expect(garame.claimantLosses.some((c) => c.claimantId === "c" && c.claimantStatus === "OUT_OF_CASE")).toBe(
+      true
+    );
+    expect(garame.claimantLosses.find((c) => c.claimantId === "c")?.updatedZmtsPaymentAmount).toBeGreaterThan(0);
+    expect(garame.claimantLosses.find((c) => c.claimantId === "d")?.updatedZmtsPaymentAmount).toBeGreaterThan(0);
+
+    const closed = calculateTrafficDeath({
+      ...draft,
+      zmtsPayments: [
+        {
+          id: "z",
+          paymentDate: "2023-01-01",
+          paymentAmount: 1000,
+          liabilityLimit: 0,
+          claimantId: "a",
+          garameEnabled: false,
+        },
+      ],
+    });
+    expect(closed.claimantLosses.map((c) => c.claimantId).sort()).toEqual(["a", "b"]);
+    expect(closed.finalCompensation).not.toBe(garame.finalCompensation);
   });
 });

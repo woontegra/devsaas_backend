@@ -1,4 +1,10 @@
-import type { CalculationDraft, TrafficDeathDraft, TrafficInjuryDraft } from "../calculations/types.js";
+import type {
+  CalculationDraft,
+  TrafficDeathDraft,
+  TrafficInjuryDraft,
+  WorkDeathDraft,
+  WorkInjuryDraft,
+} from "../calculations/types.js";
 import { validateCalculationDraft } from "../calculations/validateDraft.js";
 import { hashCalculationInput, CALCULATION_HASH_VERSION } from "../calculations/hash/calculationInputHash.js";
 import { calculateTrafficInjury } from "../calculations/trafficInjury/calculateTrafficInjury.js";
@@ -7,6 +13,15 @@ import { calculateTrafficDeathSupportPeriods } from "../calculations/trafficDeat
 import { prisma } from "../prisma/index.js";
 import { Prisma } from "@prisma/client";
 import { calculationAccessService } from "./calculationAccessService.js";
+import { AnalyticsEventType } from "./analytics/eventTypes.js";
+import { trackEventAsync } from "./analytics/trackEvent.js";
+
+const NAMED_SAVE_TYPES = new Set([
+  "TRAFFIC_DEATH",
+  "TRAFFIC_INJURY",
+  "WORK_DEATH",
+  "WORK_INJURY",
+]);
 
 export class SavedCalculationError extends Error {
   constructor(
@@ -65,7 +80,39 @@ export function extractTrafficDeathMetadata(draft: TrafficDeathDraft, displayNam
   };
 }
 
-/** Kullanıcı dosya adı ile kalıcı kayıt meta (DEATH / INJURY). */
+function extractWorkInjuryMetadata(draft: WorkInjuryDraft, displayName: string) {
+  const emp = draft.employee as { fullName?: string; firstName?: string; lastName?: string } | undefined;
+  const subject =
+    emp?.fullName?.trim() ||
+    [emp?.firstName, emp?.lastName].filter(Boolean).join(" ").trim() ||
+    null;
+  return {
+    title: displayName.trim(),
+    displayName: displayName.trim(),
+    eventDate: draft.common.eventDate || null,
+    calculationDate: draft.common.calculationDate || null,
+    subjectName: subject,
+  };
+}
+
+function extractWorkDeathMetadata(draft: WorkDeathDraft, displayName: string) {
+  const d = draft.deceasedEmployee as
+    | { fullName?: string; firstName?: string; lastName?: string }
+    | undefined;
+  const subject =
+    d?.fullName?.trim() ||
+    [d?.firstName, d?.lastName].filter(Boolean).join(" ").trim() ||
+    null;
+  return {
+    title: displayName.trim(),
+    displayName: displayName.trim(),
+    eventDate: draft.common.eventDate || null,
+    calculationDate: draft.common.calculationDate || null,
+    subjectName: subject,
+  };
+}
+
+/** Kullanıcı dosya adı ile kalıcı kayıt meta (TRAFFIC + WORK). */
 export function extractNamedFileMetadata(draft: CalculationDraft, displayName: string) {
   const trimmed = displayName.trim();
   if (draft.calculationType === "TRAFFIC_DEATH") {
@@ -79,6 +126,12 @@ export function extractNamedFileMetadata(draft: CalculationDraft, displayName: s
       eventDate: injury.common.eventDate || null,
       calculationDate: injury.common.calculationDate || null,
     };
+  }
+  if (draft.calculationType === "WORK_INJURY") {
+    return extractWorkInjuryMetadata(draft as WorkInjuryDraft, trimmed);
+  }
+  if (draft.calculationType === "WORK_DEATH") {
+    return extractWorkDeathMetadata(draft as WorkDeathDraft, trimmed);
   }
   throw new SavedCalculationError(
     "Bu hesap türü için dosya kaydı desteklenmiyor.",
@@ -119,6 +172,19 @@ export function extractSubjectNameFromSnapshot(
     if (!plaintiff) return null;
     const name = [plaintiff.firstName, plaintiff.lastName].filter(Boolean).join(" ").trim();
     return name || null;
+  }
+  if (calculationType === "WORK_INJURY") {
+    const employee = data.employee as { firstName?: string; lastName?: string } | undefined;
+    if (!employee) return null;
+    return [employee.firstName, employee.lastName].filter(Boolean).join(" ").trim() || null;
+  }
+  if (calculationType === "WORK_DEATH") {
+    const deceased = data.deceasedEmployee as
+      | { firstName?: string; lastName?: string; fullName?: string }
+      | undefined;
+    if (!deceased) return null;
+    const composed = [deceased.firstName, deceased.lastName].filter(Boolean).join(" ").trim();
+    return composed || deceased.fullName?.trim() || null;
   }
   return null;
 }
@@ -208,6 +274,10 @@ function resolveNamedResultSnapshot(
   if (draft.calculationType === "TRAFFIC_INJURY") {
     return resolveTrafficInjuryResultSnapshot(draft as TrafficInjuryDraft, clientResult);
   }
+  // WORK_*: motor bu fazda yeniden çalıştırılmaz; yalnızca client sonucu saklanır
+  if (draft.calculationType === "WORK_INJURY" || draft.calculationType === "WORK_DEATH") {
+    return clientResult !== undefined && clientResult !== null ? clientResult : null;
+  }
   return null;
 }
 
@@ -271,10 +341,23 @@ export async function saveCompletedCalculation(params: {
     },
   });
 
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_CREATED,
+    userId: params.userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType, status: row.status },
+  });
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_COMPLETED,
+    userId: params.userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType },
+  });
+
   return toSummary(row);
 }
 
-/** Kalıcı dosya kaydı (POST) — TRAFFIC_DEATH / TRAFFIC_INJURY */
+/** Kalıcı dosya kaydı (POST) — TRAFFIC_* / WORK_* */
 export async function saveNamedCalculation(params: {
   userId: string;
   email?: string | null;
@@ -289,10 +372,7 @@ export async function saveNamedCalculation(params: {
     throw new SavedCalculationError("Dosya adı zorunludur.", 400, "DISPLAY_NAME_REQUIRED");
   }
 
-  if (
-    params.draft.calculationType !== "TRAFFIC_DEATH" &&
-    params.draft.calculationType !== "TRAFFIC_INJURY"
-  ) {
+  if (!NAMED_SAVE_TYPES.has(params.draft.calculationType)) {
     throw new SavedCalculationError(
       "Bu hesap türü için dosya kaydı desteklenmiyor.",
       400,
@@ -303,6 +383,7 @@ export async function saveNamedCalculation(params: {
   const serverInputHash = hashCalculationInput(params.draft);
   const meta = extractNamedFileMetadata(params.draft, trimmedName);
   const resultSnapshot = resolveNamedResultSnapshot(params.draft, params.resultSnapshot);
+  const status = resultSnapshot ? "COMPLETED" : "DRAFT";
 
   const row = await prisma.savedCalculation.create({
     data: {
@@ -317,9 +398,30 @@ export async function saveNamedCalculation(params: {
       inputSnapshotJson: params.draft as object,
       resultSnapshotJson:
         resultSnapshot != null ? (resultSnapshot as object) : Prisma.DbNull,
-      status: resultSnapshot ? "COMPLETED" : "DRAFT",
+      status,
     },
   });
+
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_CREATED,
+    userId: params.userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType, status },
+  });
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_SAVED,
+    userId: params.userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType, status },
+  });
+  if (status === "COMPLETED") {
+    trackEventAsync({
+      type: AnalyticsEventType.CALCULATION_COMPLETED,
+      userId: params.userId,
+      calculationId: row.id,
+      props: { calculationType: row.calculationType },
+    });
+  }
 
   return toSummary(row);
 }
@@ -340,10 +442,7 @@ export async function updateNamedCalculation(params: {
     throw new SavedCalculationError("Dosya adı zorunludur.", 400, "DISPLAY_NAME_REQUIRED");
   }
 
-  if (
-    params.draft.calculationType !== "TRAFFIC_DEATH" &&
-    params.draft.calculationType !== "TRAFFIC_INJURY"
-  ) {
+  if (!NAMED_SAVE_TYPES.has(params.draft.calculationType)) {
     throw new SavedCalculationError(
       "Bu hesap türü için dosya kaydı desteklenmiyor.",
       400,
@@ -368,6 +467,8 @@ export async function updateNamedCalculation(params: {
   const serverInputHash = hashCalculationInput(params.draft);
   const meta = extractNamedFileMetadata(params.draft, trimmedName);
   const resultSnapshot = resolveNamedResultSnapshot(params.draft, params.resultSnapshot);
+  const status = resultSnapshot ? "COMPLETED" : "DRAFT";
+  const becameCompleted = existing.status !== "COMPLETED" && status === "COMPLETED";
 
   const row = await prisma.savedCalculation.update({
     where: { id: existing.id },
@@ -381,9 +482,24 @@ export async function updateNamedCalculation(params: {
       inputSnapshotJson: params.draft as object,
       resultSnapshotJson:
         resultSnapshot != null ? (resultSnapshot as object) : Prisma.DbNull,
-      status: resultSnapshot ? "COMPLETED" : "DRAFT",
+      status,
     },
   });
+
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_SAVED,
+    userId: params.userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType, status },
+  });
+  if (becameCompleted) {
+    trackEventAsync({
+      type: AnalyticsEventType.CALCULATION_COMPLETED,
+      userId: params.userId,
+      calculationId: row.id,
+      props: { calculationType: row.calculationType },
+    });
+  }
 
   return toSummary(row);
 }
@@ -436,6 +552,13 @@ export async function getSavedCalculation(
     data: { lastOpenedAt: new Date() },
   });
 
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_OPENED,
+    userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType, status: row.status },
+  });
+
   return {
     ...toSummary(row),
     inputSnapshotJson: row.inputSnapshotJson as unknown as CalculationDraft,
@@ -446,7 +569,7 @@ export async function getSavedCalculation(
 export async function deleteSavedCalculation(userId: string, id: string): Promise<void> {
   const row = await prisma.savedCalculation.findFirst({
     where: { id, userId },
-    select: { id: true },
+    select: { id: true, calculationType: true },
   });
 
   if (!row) {
@@ -454,6 +577,13 @@ export async function deleteSavedCalculation(userId: string, id: string): Promis
   }
 
   await prisma.savedCalculation.delete({ where: { id: row.id } });
+
+  trackEventAsync({
+    type: AnalyticsEventType.CALCULATION_DELETED,
+    userId,
+    calculationId: row.id,
+    props: { calculationType: row.calculationType },
+  });
 }
 
 export async function countSavedCalculations(userId: string): Promise<number> {

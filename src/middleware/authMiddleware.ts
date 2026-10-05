@@ -4,6 +4,8 @@ import jwt from "jsonwebtoken";
 export interface JwtPayload {
   userId: string;
   email: string;
+  /** UserSession id — eski tokenlarda olmayabilir */
+  sid?: string;
 }
 
 export interface AuthRequest extends Request {
@@ -49,7 +51,11 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
   const token = authHeader.slice(7);
   try {
     const decoded = jwt.verify(token, getSecret()) as JwtPayload;
-    req.user = decoded;
+    req.user = {
+      userId: decoded.userId,
+      email: decoded.email,
+      sid: typeof decoded.sid === "string" ? decoded.sid : undefined,
+    };
     next();
   } catch {
     res.status(401).json({ error: "Invalid or expired token" });

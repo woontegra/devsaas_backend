@@ -288,6 +288,25 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
 
   validateTrafficDeathFaultRates(errors, warnings, draft);
 
+  const educationEnd = draft.educationExpenseDeduction?.educationEndDate?.trim() ?? "";
+  if (educationEnd) {
+    if (!isValidIsoDateOnly(educationEnd)) {
+      pushError(
+        errors,
+        "educationExpenseDeduction.educationEndDate",
+        "INVALID_DATE",
+        "Öğrenimin bitirileceği tarih geçersiz."
+      );
+    } else if (isValidIsoDateOnly(common.eventDate) && educationEnd < common.eventDate) {
+      pushError(
+        errors,
+        "educationExpenseDeduction.educationEndDate",
+        "INVALID_DATE_ORDER",
+        "Öğrenimin bitirileceği tarih kaza tarihinden önce olamaz."
+      );
+    }
+  }
+
   const beneficiaries = draft.beneficiaries ?? [];
   const { plaintiff: plaintiffCount } = countBeneficiariesByClaimantStatus(beneficiaries);
   if (plaintiffCount === 0) {

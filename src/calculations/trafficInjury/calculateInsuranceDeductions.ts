@@ -33,7 +33,7 @@ function accrueLegalInterest(
   calculationDate: string,
   periods: LegalInterestRatePeriod[],
   warnings: string[],
-  /** 36500 yaralanma mahsubu. TRAFFIC_DEATH hak sahibi mahsubu 36000 kullanır. */
+  /** Yıllık baz: TRAFFIC_INJURY ve TRAFFIC_DEATH mahsubu 36500 kullanır. */
   yearBasis = 36500
 ): {
   dayCount: number;
@@ -101,7 +101,7 @@ export interface ClaimantUpdatedPaymentDetail {
   interestSegments: LegalInterestSegment[];
 }
 
-/** TRAFFIC_DEATH: ana para × takvim günü × dönem oranı / 36000, dönemler ayrı toplanır. */
+/** TRAFFIC_DEATH: ana para × takvim günü × dönem oranı / 36500, dönemler ayrı toplanır. */
 export function accrueClaimantLegalPayment(
   principal: number,
   paymentDate: string,
@@ -109,7 +109,7 @@ export function accrueClaimantLegalPayment(
   periods: LegalInterestRatePeriod[] = LEGAL_INTEREST_RATE_PERIODS,
   warnings: string[] = []
 ): ClaimantUpdatedPaymentDetail {
-  const accrual = accrueLegalInterest(principal, paymentDate, calculationDate, periods, warnings, 36000);
+  const accrual = accrueLegalInterest(principal, paymentDate, calculationDate, periods, warnings, 36500);
   return {
     principal: roundMoney(principal),
     paymentDate,

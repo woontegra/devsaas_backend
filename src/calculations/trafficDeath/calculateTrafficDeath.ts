@@ -14,10 +14,14 @@ import {
 } from "../trafficInjury/dateUtils.js";
 import { discountRawForKn, knRawForPeriod } from "../trafficInjury/knFormat.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
+import { isGarameEnabled } from "../trafficInjury/insuranceGarame.js";
 import { calculateTrafficDeathSupportPeriods } from "./supportPeriods/calculateSupportPeriods.js";
 import type { ShareEntry, SupportPeriod } from "./supportPeriods/types.js";
 import { resolveMarriageProbability } from "./marriageProbability.js";
 import { resolveDeathIncome } from "./resolveDeathIncome.js";
+import { sumDeathExpenses } from "./deathExpenses.js";
+import { computeGarameResponsibilityShares } from "./garameResponsibilityShares.js";
+import { calculateEducationExpenseDeduction } from "./educationExpenseDeduction.js";
 import type {
   ClaimantUpdatedPaymentDetail,
   TrafficDeathCalculationResult,
@@ -25,6 +29,27 @@ import type {
   TrafficDeathFutureClaimantRow,
   TrafficDeathProcessedClaimantRow,
 } from "./types.js";
+
+/** ZMTS/Kasko satırında garame seçiliyse dava dışı kişiler zarar kartına/toplama dahil edilir. */
+function isDeathGarameMode(draft: TrafficDeathDraft): boolean {
+  return (
+    (draft.zmtsPayments ?? []).some(isGarameEnabled) ||
+    (draft.cascoPayments ?? []).some(isGarameEnabled)
+  );
+}
+
+/**
+ * Pay oranları tüm aile için hesaplanır; dava dışı kişiler normal hesapta
+ * hak sahibi zarar kartına ve nihai parasal toplamlara girmez.
+ * Garame açıksa mevcut garame matematiği için dahil edilirler.
+ */
+function includeClaimantInLawsuitLosses(
+  claimantStatus: TrafficDeathClaimantLoss["claimantStatus"],
+  garameMode: boolean
+): boolean {
+  if (garameMode) return true;
+  return claimantStatus !== "OUT_OF_CASE";
+}
 
 const RELATION_LABEL: Record<string, string> = {
   spouse: "Eş",
@@ -65,34 +90,6 @@ function claimantShareEntries(shares: Record<string, ShareEntry>): Array<[string
     if (key === "deceased") return false;
     return entry.percentage > 0 && Number.isFinite(entry.percentage);
   });
-}
-
-function sumDeathExpenses(draft: TrafficDeathDraft) {
-  const preDeathTreatment =
-    typeof draft.deathExpenses.preDeathTreatment === "number" && draft.deathExpenses.preDeathTreatment > 0
-      ? draft.deathExpenses.preDeathTreatment
-      : 0;
-  const funeralCost =
-    typeof draft.deathExpenses.funeralCost === "number" && draft.deathExpenses.funeralCost > 0
-      ? draft.deathExpenses.funeralCost
-      : 0;
-  const transportCost =
-    typeof draft.deathExpenses.transportCost === "number" && draft.deathExpenses.transportCost > 0
-      ? draft.deathExpenses.transportCost
-      : 0;
-  const otherExpenses = roundMoney(
-    (draft.deathExpenses.otherExpenses ?? []).reduce(
-      (s, e) => s + (typeof e.amount === "number" && e.amount > 0 ? e.amount : 0),
-      0
-    )
-  );
-  return {
-    preDeathTreatment: roundMoney(preDeathTreatment),
-    funeralCost: roundMoney(funeralCost),
-    transportCost: roundMoney(transportCost),
-    otherExpenses,
-    total: roundMoney(preDeathTreatment + funeralCost + transportCost + otherExpenses),
-  };
 }
 
 function insurancePaymentSlices(
@@ -404,19 +401,32 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
     }
   }
 
-  const processedTotal = roundMoney(processedRows.reduce((s, r) => s + r.periodDamage, 0));
-  const futureTotal = roundMoney(futureRows.reduce((s, r) => s + r.periodDamage, 0));
+  const garameMode = isDeathGarameMode(draft);
+  const processedTotal = roundMoney(
+    processedRows
+      .filter((r) => includeClaimantInLawsuitLosses(r.claimantStatus, garameMode))
+      .reduce((s, r) => s + r.periodDamage, 0)
+  );
+  const futureTotal = roundMoney(
+    futureRows
+      .filter((r) => includeClaimantInLawsuitLosses(r.claimantStatus, garameMode))
+      .reduce((s, r) => s + r.periodDamage, 0)
+  );
   const totalSupportLoss = roundMoney(processedTotal + futureTotal);
 
   const deceasedFaultRate = applyFault(0, draft.deceasedFaultRate ?? 0).injuredFaultRate;
 
-  const deathExpenses = sumDeathExpenses(draft);
+  const deathExpenses = sumDeathExpenses(draft, deceasedFaultRate);
   const prior = sumPriorPayments(draft);
 
   // Müteveffa asla claimant loss satırında olmamalı.
   // Kusur her hak sahibinin kendi toplamına bir kez uygulanır; toplama tekrar uygulanmaz.
+  // Garame kapalıyken dava dışı kişiler bu kart/toplamlara girmez (pay oranlarında kalırlar).
+  // Hak sahipleri dosya sırası (beneficiaries); alfabetik yeniden sıralama yapılmaz.
+  const beneficiaryOrder = new Map(draft.beneficiaries.map((b, i) => [b.id, i]));
   const filteredClaimants = [...lossMap.values()]
     .filter((c) => c.claimantId !== "deceased")
+    .filter((c) => includeClaimantInLawsuitLosses(c.claimantStatus, garameMode))
     .map((c) => {
       const fault = applyFault(c.totalLoss, deceasedFaultRate);
       return {
@@ -425,7 +435,12 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
         lossAfterDeceasedFault: fault.totalAfterFault,
       };
     })
-    .sort((a, b) => a.claimantName.localeCompare(b.claimantName, "tr"));
+    .sort((a, b) => {
+      const ai = beneficiaryOrder.get(a.claimantId) ?? Number.MAX_SAFE_INTEGER;
+      const bi = beneficiaryOrder.get(b.claimantId) ?? Number.MAX_SAFE_INTEGER;
+      if (ai !== bi) return ai - bi;
+      return a.claimantName.localeCompare(b.claimantName, "tr");
+    });
 
   const totalAfterFault = roundMoney(
     filteredClaimants.reduce((s, c) => s + (c.lossAfterDeceasedFault ?? 0), 0)
@@ -460,6 +475,8 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
   const totalAfterClaimantInsurance = roundMoney(
     claimantLosses.reduce((s, c) => s + (c.lossAfterInsurancePayments ?? 0), 0)
   );
+  const garameResponsibilityShares = computeGarameResponsibilityShares(claimantLosses, draft);
+  const educationExpenseDeduction = calculateEducationExpenseDeduction(draft);
   const paymentCards = resolveDeathPaymentCards({
     draft,
     totalAfterMarriageProbability,
@@ -500,6 +517,8 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
     totalAfterClaimantInsurance,
     marriageProbability,
     deathExpenses,
+    garameResponsibilityShares,
+    educationExpenseDeduction: educationExpenseDeduction ?? undefined,
     ...paymentCards,
     warnings: [...warnings, ...support.warnings],
   };
