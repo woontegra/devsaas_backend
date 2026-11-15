@@ -114,6 +114,13 @@ export interface TrafficInjuryCalculationResult {
   injuredFaultRate: number;
   faultDeductionAmount: number;
   totalAfterFault: number;
+  /** Geçici İG için ayrı kusur indirimi */
+  temporaryIncapacityFaultDeduction: number;
+  temporaryIncapacityAfterFault: number;
+  /** Maluliyet (işlemiş + işleyecek) toplamı ve ayrı kusur indirimi */
+  permanentTotal: number;
+  permanentFaultDeduction: number;
+  permanentAfterFault: number;
   psdTotal: number;
   psdDeductibleAfterFault: number;
   totalAfterPSD: number;

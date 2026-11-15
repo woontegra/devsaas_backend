@@ -179,7 +179,9 @@ function buildConclusionParagraph(draft: TrafficInjuryDraft, result: TrafficInju
     `işlemiş dönem sürekli iş göremezlik zararı ${formatMoney(result.processedPermanentTotal)}, ` +
     `işleyecek dönem sürekli iş göremezlik zararı ${formatMoney(result.futurePermanentTotal)} olmak üzere ` +
     `toplam zarar ${formatMoney(result.totalDamageBeforeFault)} olarak hesaplanmıştır. ` +
-    `Davacı kusur oranı ${formatPercent(result.injuredFaultRate)} uygulanması sonucunda kusur sonrası zarar ${formatMoney(result.totalAfterFault)}, ` +
+    `Davacı kusur oranı ${formatPercent(result.injuredFaultRate)} geçici iş göremezlik ve maluliyet zararlarına ayrı ayrı uygulanması sonucunda ` +
+    `kusur sonrası geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityAfterFault)}, ` +
+    `kusur sonrası maluliyet zararı ${formatMoney(result.permanentAfterFault)} olmak üzere kusur sonrası toplam zarar ${formatMoney(result.totalAfterFault)}, ` +
     `toplam ${formatMoney(result.psdTotal)} tutarındaki pasif dönem geliri (PSD) mahsup edilmesi sonucunda ` +
     `PSD sonrası zarar ${formatMoney(result.totalAfterPSD)}; sigorta/garame öncesi nihai tazminat ${formatMoney(result.finalCompensationBeforeInsurance)} olarak tespit edilmiştir. ` +
     insurancePart +
@@ -466,14 +468,20 @@ export function buildTrafficInjuryWordDocument(
     heading("10. Toplam ve İndirimler"),
     kvTable([
       ["Geçici İG toplamı", formatMoney(result.temporaryIncapacityTotal)],
-      ["İşlemiş dönem toplamı", formatMoney(result.processedPermanentTotal)],
-      ["İşleyecek dönem toplamı", formatMoney(result.futurePermanentTotal)],
-      ["Toplam zarar", formatMoney(result.totalDamageBeforeFault)],
       [
         `Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`,
-        formatMoney(result.faultDeductionAmount),
+        formatMoney(result.temporaryIncapacityFaultDeduction),
       ],
-      ["Kusur sonrası zarar", formatMoney(result.totalAfterFault)],
+      ["Kusur sonrası geçici İG", formatMoney(result.temporaryIncapacityAfterFault)],
+      ["İşlemiş dönem toplamı", formatMoney(result.processedPermanentTotal)],
+      ["İşleyecek dönem toplamı", formatMoney(result.futurePermanentTotal)],
+      ["Maluliyet toplamı", formatMoney(result.permanentTotal)],
+      [
+        `Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`,
+        formatMoney(result.permanentFaultDeduction),
+      ],
+      ["Kusur sonrası maluliyet", formatMoney(result.permanentAfterFault)],
+      ["Kusur sonrası toplam zarar", formatMoney(result.totalAfterFault)],
       ["Toplam PSD", formatMoney(result.psdTotal)],
       ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],
       ["PSD sonrası zarar", formatMoney(result.totalAfterPSD)],

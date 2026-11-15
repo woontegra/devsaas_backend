@@ -55,7 +55,17 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
   );
 
   const injuredFaultRatio = draft.liability.injuredFaultRatio ?? 0;
-  const fault = applyFault(totalDamageBeforeFault, injuredFaultRatio);
+  // Kusur indirimi geçici İG ve maluliyet (işlemiş + işleyecek) için ayrı ayrı uygulanır.
+  const temporaryFault = applyFault(temporaryIncapacityTotal, injuredFaultRatio);
+  const permanentTotal = roundMoney(processedPermanentTotal + futurePermanentTotal);
+  const permanentFault = applyFault(permanentTotal, injuredFaultRatio);
+  const fault = {
+    injuredFaultRate: temporaryFault.injuredFaultRate,
+    faultDeductionAmount: roundMoney(
+      temporaryFault.faultDeductionAmount + permanentFault.faultDeductionAmount
+    ),
+    totalAfterFault: roundMoney(temporaryFault.totalAfterFault + permanentFault.totalAfterFault),
+  };
 
   const psdTotal = sumPsd(draft.capitalValueDocuments);
   const psd = applyCapitalValueDeduction(fault.totalAfterFault, psdTotal, fault.injuredFaultRate);
@@ -83,6 +93,11 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     injuredFaultRate: fault.injuredFaultRate,
     faultDeductionAmount: fault.faultDeductionAmount,
     totalAfterFault: fault.totalAfterFault,
+    temporaryIncapacityFaultDeduction: temporaryFault.faultDeductionAmount,
+    temporaryIncapacityAfterFault: temporaryFault.totalAfterFault,
+    permanentTotal,
+    permanentFaultDeduction: permanentFault.faultDeductionAmount,
+    permanentAfterFault: permanentFault.totalAfterFault,
     psdTotal: psd.psdTotal,
     psdDeductibleAfterFault: psd.psdDeductibleAfterFault,
     totalAfterPSD: psd.totalAfterPSD,
