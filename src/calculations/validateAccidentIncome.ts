@@ -2,9 +2,21 @@ import type { AccidentIncomeBlock, IncomeMode, ValidationIssue } from "./types.j
 import { getNetMinWageForDate } from "../data/netMinWage.js";
 import { isValidIsoDateOnly, pushError, pushWarning } from "./validationHelpers.js";
 
+/** Katsayı = bilinen net ücret / net asgari ücret (4 hane). Geçersizse null. */
+export function computeIncomeCoefficient(block: AccidentIncomeBlock | undefined): number | null {
+  const known = block?.coefficientKnownWage;
+  const minWage = block?.coefficientMinWage;
+  if (typeof known !== "number" || !Number.isFinite(known) || known <= 0) return null;
+  if (typeof minWage !== "number" || !Number.isFinite(minWage) || minWage <= 0) return null;
+  return Math.round((known / minWage) * 10000) / 10000;
+}
+
 export function resolveIncomeMode(block: AccidentIncomeBlock | undefined): IncomeMode {
   if (!block) return "minWage";
-  if (block.incomeMode === "minWage" || block.incomeMode === "fixed" || block.incomeMode === "average") {
+  if (block.incomeMode === "minWage" ||
+    block.incomeMode === "fixed" ||
+    block.incomeMode === "average" ||
+    block.incomeMode === "coefficient") {
     return block.incomeMode;
   }
   if (block.useAverage) return "average";
@@ -51,6 +63,32 @@ export function validateAccidentIncome(
       }
     }
   });
+
+  if (mode === "coefficient") {
+    const fields: Array<["coefficientKnownWage" | "coefficientMinWage", string]> = [
+      ["coefficientKnownWage", "Bilinen ücret"],
+      ["coefficientMinWage", "Asgari ücret"],
+    ];
+    for (const [key, label] of fields) {
+      const v = block[key];
+      if (typeof v === "number" && v < 0) {
+        pushError(errors, `${fieldPrefix}.${key}`, "NEGATIVE_AMOUNT", `${label} negatif olamaz.`);
+      } else if (typeof v !== "number" || Number.isNaN(v) || v <= 0) {
+        pushWarning(warnings, `${fieldPrefix}.${key}`, "INCOME_MISSING", `Katsayı için ${label.toLowerCase()} girilmelidir.`);
+      }
+    }
+    if (!isValidIsoDateOnly(eventDate)) {
+      pushWarning(warnings, fieldPrefix, "INCOME_EVENT_DATE_MISSING", "Katsayı modu için geçerli kaza tarihi gereklidir.");
+    } else if (getNetMinWageForDate(eventDate) == null) {
+      pushWarning(
+        warnings,
+        fieldPrefix,
+        "MIN_WAGE_PERIOD_MISSING",
+        `${eventDate} tarihi için tanımlı net asgari ücret dönemi bulunamadı.`
+      );
+    }
+    return;
+  }
 
   if (mode === "minWage") {
     if (!isValidIsoDateOnly(eventDate)) {

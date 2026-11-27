@@ -54,6 +54,8 @@ export interface SupportPeriod {
   startDate: string;
   endDate: string;
   label?: string;
+  /** Hesap yapılan dönemde dönemin neden başladığını anlatan kısa açıklama (yalnız gösterim). */
+  note?: string;
   /** İşlemiş (hesap tarihine kadar) / işleyecek (hesap tarihinden sonra) */
   periodType?: "PAST" | "FUTURE";
   supportActive: boolean;
@@ -67,6 +69,7 @@ export interface SupportPeriodMotorResult {
     startDate: string;
     endDate: string;
     label?: string;
+    note?: string;
     periodType?: "PAST" | "FUTURE";
     shares: Record<string, string>;
     percentages: Record<string, string>;
@@ -87,9 +90,13 @@ export interface ParsedSupportContext {
   hasRealChildren: boolean;
   hasRealSpouse: boolean;
   generateProbableFamily: boolean;
+  /** Askerlik başlangıcı (dahil) — yalnız askerliğini yapmamış erkek müteveffa. */
   militaryStartDate: string | null;
+  /** Askerlik bitişinden sonraki ilk gün (hariç sınır). */
+  militaryEndExclusive: string | null;
   militaryDurationMonths: 6 | 12 | null;
-  rearingEndAge: number | null;
+  /** Yetiştirme (öğrenim) dönemi sonu. */
+  rearingEndDate: string | null;
   isChildAtDeath: boolean;
   realSpouse: {
     beneficiaryId: string;

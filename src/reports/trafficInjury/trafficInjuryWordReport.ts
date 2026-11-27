@@ -43,6 +43,7 @@ const INCOME_MODE_LABELS: Record<IncomeMode, string> = {
   minWage: "Net asgari ücret",
   fixed: "Sabit net gelir",
   average: "Ortalama net gelir",
+  coefficient: "Katsayı (asgari ücret × katsayı)",
 };
 
 function defendantDisplayName(d: DefendantParty): string {
@@ -85,6 +86,15 @@ function incomeMethodDescription(draft: TrafficInjuryDraft, result: TrafficInjur
   const lines = [label];
   if (mode === "fixed" && draft.accidentIncome.fixedAmount != null) {
     lines.push(`Beyan edilen sabit aylık net: ${formatMoney(draft.accidentIncome.fixedAmount)}`);
+  }
+  if (mode === "coefficient") {
+    const k = draft.accidentIncome.coefficientKnownWage;
+    const m = draft.accidentIncome.coefficientMinWage;
+    if (k != null && m != null) {
+      lines.push(
+        `Bilinen net ücret ${formatMoney(k)} / net asgari ücret ${formatMoney(m)} = katsayı ${result.resolvedIncome.coefficient.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
+      );
+    }
   }
   if (mode === "average" && draft.accidentIncome.averageNetResult != null) {
     lines.push(`Hesaplanan ortalama aylık net: ${formatMoney(draft.accidentIncome.averageNetResult)}`);

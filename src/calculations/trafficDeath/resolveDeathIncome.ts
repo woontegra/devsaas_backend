@@ -1,6 +1,7 @@
 import { getNetMinWageForDate } from "../../data/netMinWage.js";
 import type { TrafficDeathDraft } from "../types.js";
-import { resolveIncomeMode } from "../validateAccidentIncome.js";
+import { computeIncomeCoefficient, resolveIncomeMode } from "../validateAccidentIncome.js";
+import { usesLegacyNonWorkingIncome } from "../trafficDeathIncomeUtils.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
 import type { TrafficDeathResolvedIncome } from "./types.js";
 
@@ -23,8 +24,9 @@ export function resolveDeathIncome(draft: TrafficDeathDraft, warnings: string[])
 
   let monthlyNetAtEvent: number;
   let incomeMode: string;
+  const legacyNonWorking = usesLegacyNonWorkingIncome(draft);
 
-  if (draft.employmentStatus === "NOT_WORKING") {
+  if (legacyNonWorking) {
     incomeMode = "fixed";
     monthlyNetAtEvent =
       typeof draft.nonWorkingSelectedIncome === "number" && Number.isFinite(draft.nonWorkingSelectedIncome)
@@ -36,13 +38,19 @@ export function resolveDeathIncome(draft: TrafficDeathDraft, warnings: string[])
       monthlyNetAtEvent = eventDateMinWage ?? 0;
     } else if (incomeMode === "fixed") {
       monthlyNetAtEvent = draft.accidentIncome.fixedAmount ?? 0;
+    } else if (incomeMode === "coefficient") {
+      monthlyNetAtEvent = roundMoney((eventDateMinWage ?? 0) * (computeIncomeCoefficient(draft.accidentIncome) ?? 0));
     } else {
       monthlyNetAtEvent = draft.accidentIncome.averageNetResult ?? 0;
     }
   }
 
   const coefficient =
-    eventDateMinWage != null && eventDateMinWage > 0 ? monthlyNetAtEvent / eventDateMinWage : 1;
+    incomeMode === "coefficient" && !legacyNonWorking
+      ? computeIncomeCoefficient(draft.accidentIncome) ?? 0
+      : eventDateMinWage != null && eventDateMinWage > 0
+        ? monthlyNetAtEvent / eventDateMinWage
+        : 1;
 
   const getMonthlyNetForDate = (date: string): number => {
     const minWage = getNetMinWageForDate(date);
@@ -50,7 +58,7 @@ export function resolveDeathIncome(draft: TrafficDeathDraft, warnings: string[])
       warnings.push(`Tarih (${date}) için net asgari ücret dönemi bulunamadı; olay tarihi geliri kullanıldı.`);
       return monthlyNetAtEvent;
     }
-    if (incomeMode === "minWage" && draft.employmentStatus === "WORKING") return minWage;
+    if (incomeMode === "minWage" && !legacyNonWorking) return minWage;
     return roundMoney(minWage * coefficient);
   };
 

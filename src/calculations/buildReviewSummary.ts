@@ -145,6 +145,7 @@ const INCOME_MODE_LABELS: Record<string, string> = {
   minWage: "Net asgari ücret",
   fixed: "Sabit net gelir",
   average: "Ortalama net gelir",
+  coefficient: "Katsayı (asgari ücret × katsayı)",
 };
 
 export function buildTrafficDeathReviewSummary(draft: TrafficDeathDraft): TrafficDeathReviewSummary {

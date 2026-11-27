@@ -1,10 +1,9 @@
 import { addDaysIso, compareIso } from "../../trafficInjury/dateUtils.js";
 import type { TrafficDeathDraft } from "../../types.js";
 import { buildFactorRegistry, parseSupportContext } from "./parseContext.js";
-import { buildShareEntries, formatPercentageTr } from "./shareCalculator.js";
+import { buildShareEntriesFromCarry, evolveShares, formatPercentageTr, type ShareCarry } from "./shareCalculator.js";
 import {
   buildTimelineEvents,
-  computeParentTransfer,
   isInactiveSegment,
   resolvePeriodType,
   sortedBoundaries,
@@ -12,7 +11,67 @@ import {
   stateToFactors,
   timelineEndDate,
 } from "./timeline.js";
-import type { SupportPeriod, SupportPeriodMotorResult } from "./types.js";
+import type { ParsedSupportContext, SupportPeriod, SupportPeriodMotorResult, TimelineEvent } from "./types.js";
+import { PROBABLE_CHILD_1_KEY } from "./config.js";
+
+/**
+ * Pay dağılımı tablosunda takip kolay olsun diye her dönemin başına ne olduğunu yazar.
+ * Yalnız açıklamadır; pay ve tutar hesabına etkisi yoktur.
+ */
+function describePeriod(
+  segStart: string,
+  segEnd: string,
+  ctx: ParsedSupportContext,
+  events: TimelineEvent[],
+  draft: TrafficDeathDraft
+): string | undefined {
+  const nameOf = (id?: string) => {
+    const b = id ? draft.beneficiaries.find((x) => x.id === id) : undefined;
+    return b?.fullName?.trim() ? ` (${b.fullName.trim()})` : "";
+  };
+  const parts: string[] = [];
+  if (segStart === ctx.deathDate) parts.push("Ölüm – işlemiş dönem");
+  if (segStart === addDaysIso(ctx.calculationDate, 1)) parts.push("Hesap tarihi sonrası – işleyecek dönem");
+  for (const e of events) {
+    if (e.date !== segStart) continue;
+    const childNo = e.factorKey === PROBABLE_CHILD_1_KEY ? "1." : "2.";
+    switch (e.kind) {
+      case "REARING_END":
+        parts.push("Öğrenim bitti");
+        break;
+      case "MILITARY_END":
+        parts.push("Askerlik bitti");
+        break;
+      case "PROBABLE_MARRIAGE":
+        parts.push("Muhtemel evlilik");
+        break;
+      case "PROBABLE_CHILD_BIRTH":
+        parts.push(`${childNo} farazi çocuk doğumu`);
+        break;
+      case "PROBABLE_CHILD_EXIT":
+        parts.push(`${childNo} farazi çocuk destekten çıktı`);
+        break;
+      case "CHILD_SUPPORT_END":
+        parts.push(`Çocuk${nameOf(e.factorKey)} destekten çıktı`);
+        break;
+      case "SPOUSE_SUPPORT_END":
+        parts.push(`Eş${nameOf(e.factorKey)} destekten çıktı`);
+        break;
+      case "MOTHER_SUPPORT_END":
+        parts.push(`Anne${nameOf(e.factorKey)} destek sonu`);
+        break;
+      case "FATHER_SUPPORT_END":
+        parts.push(`Baba${nameOf(e.factorKey)} destek sonu`);
+        break;
+      default:
+        break;
+    }
+  }
+  if (ctx.isChildAtDeath && ctx.rearingEndDate && compareIso(segEnd, ctx.rearingEndDate) < 0) {
+    parts.push("Yetiştirme (öğrenim) dönemi");
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
 
 export function calculateTrafficDeathSupportPeriods(
   draft: TrafficDeathDraft
@@ -33,6 +92,7 @@ export function calculateTrafficDeathSupportPeriods(
   const boundaries = sortedBoundaries(context, events);
   const end = timelineEndDate(context);
   const periods: SupportPeriod[] = [];
+  let carry: ShareCarry | null = null;
 
   for (let i = 0; i < boundaries.length - 1; i++) {
     const startDate = boundaries[i]!;
@@ -61,16 +121,17 @@ export function calculateTrafficDeathSupportPeriods(
       continue;
     }
 
-    const before = stateAtDate(context, events, addDaysIso(segStart, -1));
     const after = stateAtDate(context, events, segStart);
-    const transfer = computeParentTransfer(before, after, context);
     const activeFactors = stateToFactors(after, context);
-    const shares = buildShareEntries(activeFactors, transfer);
+    // Paylar bir önceki hesaplı dönemden devralınarak güncellenir (çıkan çocuğun payı ana-babaya gitmez).
+    carry = evolveShares(carry, activeFactors);
+    const shares = buildShareEntriesFromCarry(carry);
 
     periods.push({
       startDate: segStart,
       endDate: segEnd,
       periodType,
+      note: describePeriod(segStart, segEnd, context, events, draft),
       supportActive: true,
       activeFactors,
       shares,
@@ -93,6 +154,7 @@ export function calculateTrafficDeathSupportPeriods(
     startDate: p.startDate,
     endDate: p.endDate,
     label: p.label,
+    note: p.note,
     periodType: p.periodType,
     shares: p.supportActive
       ? Object.fromEntries(Object.entries(p.shares).map(([k, v]) => [k, v.fraction]))

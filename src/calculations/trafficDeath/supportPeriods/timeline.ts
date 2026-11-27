@@ -17,15 +17,15 @@ export function collectSupportEndCandidates(ctx: ParsedSupportContext): string[]
     dates.push(ctx.deceasedProbableLifeEndDate);
   }
 
-  if (ctx.isChildAtDeath && ctx.rearingEndAge != null) {
-    const rearingEnd = addYearsToIso(ctx.deceasedBirthDate, ctx.rearingEndAge);
-    if (rearingEnd && compareIso(rearingEnd, ctx.deathDate) > 0) {
+  if (ctx.isChildAtDeath && ctx.rearingEndDate) {
+    const rearingEnd = ctx.rearingEndDate;
+    if (compareIso(rearingEnd, ctx.deathDate) > 0) {
       dates.push(rearingEnd);
     }
   }
 
-  if (ctx.militaryStartDate && ctx.militaryDurationMonths) {
-    dates.push(addDaysIso(ctx.militaryStartDate, ctx.militaryDurationMonths * 30));
+  if (ctx.militaryStartDate && ctx.militaryEndExclusive) {
+    dates.push(ctx.militaryEndExclusive);
   }
 
   // Hak sahibi çıkışları timeline boundary üretimi için event listesinde kalır;
@@ -74,9 +74,9 @@ function collectProbableFamilyEndDates(ctx: ParsedSupportContext): string[] {
   const waitYears = SUPPORT_PERIOD_ASSUMPTIONS.postMilitaryWaitYears;
 
   let flowStart = ctx.deathDate;
-  if (ctx.isChildAtDeath && ctx.rearingEndAge != null) {
-    const rearingEnd = addYearsToIso(ctx.deceasedBirthDate, ctx.rearingEndAge);
-    if (rearingEnd && compareIso(rearingEnd, ctx.deathDate) > 0) {
+  if (ctx.isChildAtDeath && ctx.rearingEndDate) {
+    const rearingEnd = ctx.rearingEndDate;
+    if (compareIso(rearingEnd, ctx.deathDate) > 0) {
       flowStart = rearingEnd;
       dates.push(rearingEnd);
     }
@@ -85,10 +85,10 @@ function collectProbableFamilyEndDates(ctx: ParsedSupportContext): string[] {
   if (
     ctx.deceasedGender === "male" &&
     ctx.militaryStartDate &&
-    ctx.militaryDurationMonths &&
+    ctx.militaryEndExclusive &&
     compareIso(ctx.militaryStartDate, flowStart) >= 0
   ) {
-    const milEnd = addDaysIso(ctx.militaryStartDate, ctx.militaryDurationMonths * 30);
+    const milEnd = ctx.militaryEndExclusive;
     dates.push(milEnd);
     marriageDate = addYearsToIso(milEnd, waitYears);
   } else {
@@ -125,9 +125,9 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
   const events: TimelineEvent[] = [];
   events.push({ date: ctx.deathDate, kind: "DEATH", label: "Ölüm" });
 
-  if (ctx.isChildAtDeath && ctx.rearingEndAge != null) {
-    const rearingEnd = addYearsToIso(ctx.deceasedBirthDate, ctx.rearingEndAge);
-    if (rearingEnd && compareIso(rearingEnd, ctx.deathDate) > 0) {
+  if (ctx.isChildAtDeath && ctx.rearingEndDate) {
+    const rearingEnd = ctx.rearingEndDate;
+    if (compareIso(rearingEnd, ctx.deathDate) > 0) {
       events.push({ date: ctx.deathDate, kind: "REARING_START" });
       events.push({
         date: rearingEnd,
@@ -140,9 +140,9 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
   if (
     ctx.deceasedGender === "male" &&
     ctx.militaryStartDate &&
-    ctx.militaryDurationMonths
+    ctx.militaryEndExclusive
   ) {
-    const milEnd = addDaysIso(ctx.militaryStartDate, ctx.militaryDurationMonths * 30);
+    const milEnd = ctx.militaryEndExclusive;
     events.push({ date: ctx.militaryStartDate, kind: "MILITARY_START" });
     events.push({ date: milEnd, kind: "MILITARY_END", label: "Askerlik Dönemi" });
   }
@@ -152,9 +152,9 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
     const waitYears = SUPPORT_PERIOD_ASSUMPTIONS.postMilitaryWaitYears;
 
     let flowStart = ctx.deathDate;
-    if (ctx.isChildAtDeath && ctx.rearingEndAge != null) {
-      const rearingEnd = addYearsToIso(ctx.deceasedBirthDate, ctx.rearingEndAge);
-      if (rearingEnd && compareIso(rearingEnd, ctx.deathDate) > 0) {
+    if (ctx.isChildAtDeath && ctx.rearingEndDate) {
+      const rearingEnd = ctx.rearingEndDate;
+      if (compareIso(rearingEnd, ctx.deathDate) > 0) {
         flowStart = rearingEnd;
       }
     }
@@ -162,10 +162,10 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
     if (
       ctx.deceasedGender === "male" &&
       ctx.militaryStartDate &&
-      ctx.militaryDurationMonths &&
+      ctx.militaryEndExclusive &&
       compareIso(ctx.militaryStartDate, flowStart) >= 0
     ) {
-      const milEnd = addDaysIso(ctx.militaryStartDate, ctx.militaryDurationMonths * 30);
+      const milEnd = ctx.militaryEndExclusive;
       marriageDate = addYearsToIso(milEnd, waitYears);
     } else {
       marriageDate = addYearsToIso(flowStart, waitYears);
@@ -334,16 +334,10 @@ export function isInactiveSegment(
   ctx: ParsedSupportContext,
   _events: TimelineEvent[]
 ): { inactive: boolean; label?: string } {
-  if (ctx.isChildAtDeath && ctx.rearingEndAge != null) {
-    const rearingEnd = addYearsToIso(ctx.deceasedBirthDate, ctx.rearingEndAge);
-    if (rearingEnd && compareIso(start, ctx.deathDate) >= 0 && compareIso(end, rearingEnd) <= 0) {
-      return { inactive: true, label: "Yetiştirme Dönemi" };
-    }
-  }
-
-  if (ctx.militaryStartDate && ctx.militaryDurationMonths) {
-    const milEnd = addDaysIso(ctx.militaryStartDate, ctx.militaryDurationMonths * 30);
-    if (compareIso(end, ctx.militaryStartDate) >= 0 && compareIso(start, milEnd) <= 0) {
+  // Yetiştirme dönemi normal hesaplanır (yetiştirme gideri ayrıca tazminattan düşülür).
+  // Hesap yapılmayan tek dönem askerlik dönemidir: [başlangıç, bitiş hariç sınır).
+  if (ctx.militaryStartDate && ctx.militaryEndExclusive) {
+    if (compareIso(end, ctx.militaryStartDate) >= 0 && compareIso(start, ctx.militaryEndExclusive) < 0) {
       return { inactive: true, label: "Askerlik Dönemi" };
     }
   }

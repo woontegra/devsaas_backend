@@ -46,6 +46,7 @@ const INCOME_MODE_LABELS: Record<string, string> = {
   minWage: "Net asgari ücret",
   fixed: "Sabit net gelir",
   average: "Ortalama net gelir",
+  coefficient: "Katsayı (asgari ücret × katsayı)",
 };
 
 const EDUCATION_LABELS: Record<string, string> = {
@@ -461,7 +462,9 @@ export function buildTrafficDeathReportModel(
   const shareDistributionRows: string[][] = [];
   const sharePercentageRows: string[][] = [];
   for (const period of result.shareRatioPeriods) {
-    const range = `${formatDateIso(period.startDate)} – ${formatDateIso(period.endDate)}`;
+    const baseRange = `${formatDateIso(period.startDate)} – ${formatDateIso(period.endDate)}`;
+    const periodText = period.label ?? period.note;
+    const range = periodText ? `${baseRange} (${periodText})` : baseRange;
     for (const column of result.columnKeys) {
       const personName = beneficiariesById.get(column.key)?.fullName?.trim();
       const label = personName ? `${column.header} (${personName})` : column.header;

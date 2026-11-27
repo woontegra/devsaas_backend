@@ -93,6 +93,12 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
       incomeMode: draft.accidentIncome.incomeMode,
       fixedAmount: normalizeMoneyOrNull(draft.accidentIncome.fixedAmount),
       averageNetResult: normalizeMoneyOrNull(draft.accidentIncome.averageNetResult),
+      ...(draft.accidentIncome.incomeMode === "coefficient"
+        ? {
+            coefficientKnownWage: normalizeMoneyOrNull(draft.accidentIncome.coefficientKnownWage),
+            coefficientMinWage: normalizeMoneyOrNull(draft.accidentIncome.coefficientMinWage),
+          }
+        : {}),
     },
     capitalValueDocuments: draft.capitalValueDocuments.map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),

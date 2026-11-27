@@ -65,6 +65,10 @@ export interface TrafficDeathClaimantLoss {
   marriageProbabilityApplied?: boolean;
   /** Evlenme ihtimali indirimi sonrası kalan zarar. Eş dışında kusur sonrası tutarla aynıdır. */
   lossAfterMarriageProbability?: number;
+  /** Yalnız anne/baba satırında: kusur sonrası tutardan düşülen yetiştirme gideri. */
+  educationExpenseDeductionAmount?: number;
+  /** Yetiştirme gideri düşüldükten sonra kalan zarar (0'ın altına inmez). Anne/baba dışında evlenme sonrası tutarla aynıdır. */
+  lossAfterEducationExpense?: number;
   /** ZMTS ana para + ödeme tarihinden hesap tarihine yasal faiz. */
   updatedZmtsPaymentAmount?: number;
   /** Kasko ana para + ödeme tarihinden hesap tarihine yasal faiz. */
@@ -213,6 +217,7 @@ export interface TrafficDeathCalculationResult {
     startDate: string;
     endDate: string;
     label?: string;
+    note?: string;
     periodType?: "PAST" | "FUTURE";
     shares: Record<string, string>;
     percentages: Record<string, string>;
@@ -230,6 +235,10 @@ export interface TrafficDeathCalculationResult {
   totalAfterFault: number;
   /** Hak sahibi bazlı evlenme sütununun toplamı. Eski kayıtlarda yoktur. */
   totalAfterMarriageProbability?: number;
+  /** Yetiştirme gideri düşüldükten sonraki toplam. Eski kayıtlarda yoktur. */
+  totalAfterEducationExpense?: number;
+  /** Anne/babadan düşülen yetiştirme gideri toplamı. */
+  educationExpenseDeductionTotal?: number;
   /** Görünen hak sahiplerinin ZMTS güncel ödeme toplamı. */
   updatedZmtsPaymentTotal?: number;
   /** Görünen hak sahiplerinin Kasko güncel ödeme toplamı. */

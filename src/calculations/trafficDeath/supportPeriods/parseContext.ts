@@ -1,7 +1,7 @@
 import type { DeceasedChildEducationLevel, TrafficDeathDraft } from "../../types.js";
 import { isValidIsoDateOnly } from "../../validationHelpers.js";
 import { resolveBeneficiaryClaimantStatus } from "../../beneficiaryClaimantStatus.js";
-import { completedAgeYears } from "../../trafficInjury/dateUtils.js";
+import { addYearsToIso, compareIso } from "../../trafficInjury/dateUtils.js";
 import {
   DECEASED_KEY,
   PROBABLE_CHILD_1_KEY,
@@ -21,6 +21,60 @@ export function resolveRearingEndAge(
   if (education === "not_in_education" || education === "graduate") return 18;
   if (education === "other") return null;
   return 25;
+}
+
+const SCHOOL_LEVELS = new Set<DeceasedChildEducationLevel>([
+  "preschool",
+  "primary",
+  "middle",
+  "high",
+  "university",
+  "postgraduate",
+]);
+
+/** Okula giden müteveffa: öğrenim bitişi kullanıcının girdiği tarihtir (25 yaş varsayımı kaldırıldı). */
+export function isSchoolEducationLevel(education: DeceasedChildEducationLevel | null | undefined): boolean {
+  return education != null && SCHOOL_LEVELS.has(education);
+}
+
+/**
+ * Yetiştirme (öğrenim) dönemi sonu:
+ * - okula gidiyorsa: "Öğrenimin bitirileceği tarih"
+ * - mezun / öğrenim görmüyor: 18 yaş
+ * - diğer (özel bakıma muhtaç): yok
+ */
+export function resolveRearingEndDate(
+  education: DeceasedChildEducationLevel | null | undefined,
+  birthDate: string,
+  educationEndDate: string | null | undefined
+): string | null {
+  if (!education) return null;
+  if (isSchoolEducationLevel(education)) {
+    const d = educationEndDate?.trim() ?? "";
+    return isValidIsoDateOnly(d) ? d : null;
+  }
+  const age = resolveRearingEndAge(education);
+  return age != null ? addYearsToIso(birthDate, age) : null;
+}
+
+/**
+ * Askerlik dönemi (yalnız askerliğini yapmamış erkek):
+ * öğrenim bitişi (yoksa ölüm tarihi) + ara yıl → o tarihten itibaren ilk 1 Ocak başlar;
+ * 12 ay: 1 Ocak – 31 Aralık, 6 ay: 1 Ocak – 30 Haziran. Bu dönemde hesap yapılmaz.
+ */
+export function resolveMilitaryPeriod(
+  baseDate: string,
+  gapYears: number,
+  durationMonths: 6 | 12
+): { startDate: string; endExclusive: string } | null {
+  const earliest = addYearsToIso(baseDate, gapYears);
+  if (!earliest) return null;
+  const year = parseInt(earliest.slice(0, 4), 10);
+  const startYear = earliest.slice(5) === "01-01" ? year : year + 1;
+  return {
+    startDate: `${startYear}-01-01`,
+    endExclusive: durationMonths === 12 ? `${startYear + 1}-01-01` : `${startYear}-07-01`,
+  };
 }
 
 function hasRealChildrenInDraft(draft: TrafficDeathDraft): boolean {
@@ -57,29 +111,28 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
 
   const family = draft.deceasedFamilyInfo;
   const education = family?.educationStatus ?? null;
-  const rearingEndAge = resolveRearingEndAge(education);
-  const ageAtDeath = completedAgeYears(birthDate!, deathDate!);
-  const isChildAtDeath = ageAtDeath != null && rearingEndAge != null && ageAtDeath < rearingEndAge;
-
-  if (isChildAtDeath && rearingEndAge == null) {
-    errors.push("Yetiştirme dönemi için müteveffa öğrenim durumu belirlenemedi.");
+  if (isSchoolEducationLevel(education) && !isValidIsoDateOnly(draft.educationExpenseDeduction?.educationEndDate?.trim())) {
+    errors.push("Öğrenimin bitirileceği tarih girilmelidir.");
   }
+  const rearingEndDate = resolveRearingEndDate(education, birthDate!, draft.educationExpenseDeduction?.educationEndDate);
+  const isChildAtDeath = rearingEndDate != null && compareIso(rearingEndDate, deathDate!) > 0;
 
   const hasRealChildren = hasRealChildrenInDraft(draft);
   const hasRealSpouse = hasRealSpouseInDraft(draft);
   const generateProbableFamily = !hasRealChildren && !hasRealSpouse;
 
+  // Askerliğini yapmış ise hesapta yer almaz. Yapmamış ise dönem programca yerleştirilir.
   let militaryStartDate: string | null = null;
+  let militaryEndExclusive: string | null = null;
   let militaryDurationMonths: 6 | 12 | null = null;
-  if (draft.deceased.gender === "male") {
-    militaryStartDate = family?.militaryServiceStartDate?.trim() || null;
-    const dur = family?.militaryServiceDurationMonths;
-    if (dur === 6 || dur === 12) militaryDurationMonths = dur;
-    if (family?.militaryStatus && !militaryStartDate) {
-      errors.push("Erkek müteveffa için askerlik başlangıç tarihi girilmelidir.");
-    }
-    if (militaryStartDate && !militaryDurationMonths) {
-      errors.push("Askerlik süresi seçilmelidir (6 ay veya 1 yıl).");
+  if (draft.deceased.gender === "male" && family?.militaryStatus === "NOT_COMPLETED") {
+    militaryDurationMonths = family.militaryServiceDurationMonths === 6 ? 6 : 12;
+    const gapYears = family.militaryGapYears === 2 ? 2 : 1;
+    const base = isChildAtDeath && rearingEndDate ? rearingEndDate : deathDate!;
+    const military = resolveMilitaryPeriod(base, gapYears, militaryDurationMonths);
+    if (military) {
+      militaryStartDate = military.startDate;
+      militaryEndExclusive = military.endExclusive;
     }
   }
 
@@ -178,8 +231,9 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
       hasRealSpouse,
       generateProbableFamily,
       militaryStartDate,
+      militaryEndExclusive,
       militaryDurationMonths,
-      rearingEndAge,
+      rearingEndDate,
       isChildAtDeath,
       realSpouse,
       realChildren,

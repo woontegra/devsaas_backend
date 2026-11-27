@@ -202,6 +202,169 @@ export function buildShareEntries(
   return entries;
 }
 
+/* ------------------------------------------------------------------
+ * Dönemden döneme pay aktarımı (Yargıtay pay esası)
+ * - Aileye yeni biri katılınca (evlilik, doğum) paylar birimlere göre baştan dağıtılır
+ *   (müteveffa 2, eş 2, çocuk 1, ana/baba 1 + kendisine aktarılan pay).
+ * - Çocuk ya da eş destekten çıkınca payı yalnız müteveffa, eş ve kalan çocuklara
+ *   birim oranında dağıtılır; ana ve babaya verilmez (onların payı aynen kalır).
+ * - Ana ya da babadan biri çıkınca payı diğerine aktarılır; diğeri yoksa müteveffa,
+ *   eş ve çocuklara dağıtılır. Aktarılan pay sonraki dönemlerde de korunur.
+ * - Tek ebeveyn tavanı (%25) korunur; fazlası müteveffa, eş ve çocuklara dağıtılır.
+ * ------------------------------------------------------------------ */
+
+interface Rat {
+  n: number;
+  d: number;
+}
+
+function gcd(a: number, b: number): number {
+  a = Math.abs(a);
+  b = Math.abs(b);
+  while (b) [a, b] = [b, a % b];
+  return a || 1;
+}
+
+function rat(n: number, d = 1): Rat {
+  if (d < 0) {
+    n = -n;
+    d = -d;
+  }
+  const g = gcd(n, d);
+  return { n: n / g, d: d / g };
+}
+
+const ratAdd = (a: Rat, b: Rat) => rat(a.n * b.d + b.n * a.d, a.d * b.d);
+const ratSub = (a: Rat, b: Rat) => rat(a.n * b.d - b.n * a.d, a.d * b.d);
+const ratMul = (a: Rat, b: Rat) => rat(a.n * b.n, a.d * b.d);
+const ratGt = (a: Rat, b: Rat) => a.n * b.d > b.n * a.d;
+
+const isParentKind = (k: SupportFactorKind) => k === "REAL_MOTHER" || k === "REAL_FATHER";
+
+export interface ShareCarry {
+  factors: SupportFactor[];
+  weights: Map<string, Rat>;
+  /** Ebeveyne aktarılmış pay birimi (gösterim: (1+1)/n) */
+  transfers: Map<string, number>;
+}
+
+function distributeToPool(weights: Map<string, Rat>, amount: Rat, factors: SupportFactor[]): void {
+  const pool = factors.filter((f) => isRedistributionPoolMember(f.kind));
+  const totalUnits = pool.reduce((s, f) => s + f.units, 0);
+  if (totalUnits <= 0) return;
+  for (const f of pool) {
+    const add = ratMul(amount, rat(f.units, totalUnits));
+    weights.set(f.key, ratAdd(weights.get(f.key) ?? rat(0), add));
+  }
+}
+
+function weightsByUnits(factors: SupportFactor[], transfers: Map<string, number>): Map<string, Rat> {
+  const unitsOf = (f: SupportFactor) => f.units + (transfers.get(f.key) ?? 0);
+  const total = factors.reduce((s, f) => s + unitsOf(f), 0);
+  const w = new Map<string, Rat>();
+  for (const f of factors) w.set(f.key, rat(unitsOf(f), total));
+  return w;
+}
+
+function applySingleParentCap(weights: Map<string, Rat>, factors: SupportFactor[]): void {
+  const parents = factors.filter((f) => isParentKind(f.kind));
+  if (parents.length !== 1) return;
+  const p = parents[0]!;
+  const cap = rat(Math.round(SUPPORT_PERIOD_ASSUMPTIONS.singleParentMaxRate * 100), 100);
+  const current = weights.get(p.key) ?? rat(0);
+  if (ratGt(current, cap)) {
+    weights.set(p.key, cap);
+    distributeToPool(weights, ratSub(current, cap), factors);
+  }
+}
+
+/** Önceki dönemin paylarından bu dönemin paylarını üretir. */
+export function evolveShares(prev: ShareCarry | null, factors: SupportFactor[]): ShareCarry {
+  if (!prev) {
+    const transfers = new Map<string, number>();
+    const weights = weightsByUnits(factors, transfers);
+    applySingleParentCap(weights, factors);
+    return { factors, weights, transfers };
+  }
+
+  const currentKeys = new Set(factors.map((f) => f.key));
+  const prevKeys = new Set(prev.factors.map((f) => f.key));
+  const weights = new Map(prev.weights);
+  const transfers = new Map(prev.transfers);
+
+  for (const old of prev.factors) {
+    if (currentKeys.has(old.key) || old.kind === "DECEASED") continue;
+    const share = weights.get(old.key) ?? rat(0);
+    weights.delete(old.key);
+    const oldTransfer = transfers.get(old.key) ?? 0;
+    transfers.delete(old.key);
+    if (isParentKind(old.kind)) {
+      const other = factors.find((f) => isParentKind(f.kind) && f.kind !== old.kind);
+      if (other) {
+        weights.set(other.key, ratAdd(weights.get(other.key) ?? rat(0), share));
+        transfers.set(other.key, (transfers.get(other.key) ?? 0) + old.units + oldTransfer);
+        continue;
+      }
+    }
+    distributeToPool(weights, share, factors);
+  }
+
+  const added = factors.some((f) => !prevKeys.has(f.key));
+  const finalWeights = added ? weightsByUnits(factors, transfers) : weights;
+  // Payı olmayan kalıntıları temizle
+  for (const key of [...finalWeights.keys()]) if (!currentKeys.has(key)) finalWeights.delete(key);
+  applySingleParentCap(finalWeights, factors);
+  return { factors, weights: finalWeights, transfers };
+}
+
+/** Kesir ve yüzde gösterimi: dönemdeki bütün paylar ortak paydada yazılır (ör. 12/40). */
+export function buildShareEntriesFromCarry(carry: ShareCarry): Record<string, ShareEntry> {
+  const { factors, weights, transfers } = carry;
+  if (factors.length === 0) return {};
+  let lcd = 1;
+  for (const f of factors) {
+    const w = weights.get(f.key) ?? rat(0);
+    lcd = (lcd * w.d) / gcd(lcd, w.d);
+  }
+  // Birim toplamı ortak paydanın katıysa birim toplamı kullanılır (ör. 1/2 yerine 2/4).
+  const totalUnits = factors.reduce((s, f) => s + f.units + (transfers.get(f.key) ?? 0), 0);
+  if (totalUnits > lcd && totalUnits % lcd === 0) lcd = totalUnits;
+  // Aktarım alan ebeveynin payı (kendi + aktarılan) tam sayı olarak bölünebilsin.
+  for (const f of factors) {
+    const t = transfers.get(f.key) ?? 0;
+    if (!isParentKind(f.kind) || t <= 0) continue;
+    const w = weights.get(f.key) ?? rat(0);
+    const n = (w.n * lcd) / w.d;
+    const parts = f.units + t;
+    const k = parts / gcd(n * f.units, parts);
+    if (k > 1) lcd *= k;
+  }
+  const numer = (f: SupportFactor) => {
+    const w = weights.get(f.key) ?? rat(0);
+    return (w.n * lcd) / w.d;
+  };
+  const percentages = normalizeReportPercentagesFromUnits(factors.map((f) => ({ key: f.key, units: numer(f) })));
+  const entries: Record<string, ShareEntry> = {};
+  for (const f of factors) {
+    const transferredUnits = transfers.get(f.key) ?? 0;
+    // Ekranda Yargıtay'ın 1-2 pay düzeni gösterilir; hesap (rate) taşınan paylarla yapılır.
+    let fraction = `${f.units}/${totalUnits}`;
+    if (isParentKind(f.kind) && transferredUnits > 0) {
+      fraction = `(${f.units}+${transferredUnits})/${totalUnits}`;
+    }
+    const percentage = percentages[f.key] ?? 0;
+    entries[f.key] = {
+      baseUnits: f.units,
+      transferredUnits,
+      display: formatPayDisplay(f.kind, f.units, transferredUnits),
+      fraction,
+      rate: percentage / 100,
+      percentage,
+    };
+  }
+  return entries;
+}
+
 export function activeFactorsToShareMap(factors: SupportFactor[]): Record<string, string> {
   const entries = buildShareEntries(factors);
   const out: Record<string, string> = {};

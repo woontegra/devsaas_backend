@@ -1,5 +1,6 @@
 import { getNetMinWageForDate } from "../../data/netMinWage.js";
 import type { TrafficInjuryDraft } from "../types.js";
+import { computeIncomeCoefficient } from "../validateAccidentIncome.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
 import type { ResolvedIncomeInfo } from "./types.js";
 
@@ -18,18 +19,25 @@ export function resolveIncome(draft: TrafficInjuryDraft, warnings: string[]): Re
   }
 
   let monthlyNetAtEvent: number;
-  if (incomeMode === "minWage") {
-    monthlyNetAtEvent = eventDateMinWage ?? 0;
-  } else if (incomeMode === "fixed") {
-    monthlyNetAtEvent = fixedAmount ?? 0;
+  let coefficient: number;
+  if (incomeMode === "coefficient") {
+    // Katsayı modu: kullanıcının bilinen ücret / asgari ücret ile bulduğu katsayı
+    // kaza tarihindeki (ve sonraki dönemlerin) net asgari ücretine uygulanır.
+    coefficient = computeIncomeCoefficient(draft.accidentIncome) ?? 0;
+    monthlyNetAtEvent = roundMoney((eventDateMinWage ?? 0) * coefficient);
   } else {
-    monthlyNetAtEvent = averageNetResult ?? 0;
+    if (incomeMode === "minWage") {
+      monthlyNetAtEvent = eventDateMinWage ?? 0;
+    } else if (incomeMode === "fixed") {
+      monthlyNetAtEvent = fixedAmount ?? 0;
+    } else {
+      monthlyNetAtEvent = averageNetResult ?? 0;
+    }
+    coefficient =
+      eventDateMinWage != null && eventDateMinWage > 0
+        ? monthlyNetAtEvent / eventDateMinWage
+        : 1;
   }
-
-  const coefficient =
-    eventDateMinWage != null && eventDateMinWage > 0
-      ? monthlyNetAtEvent / eventDateMinWage
-      : 1;
 
   const getMonthlyNetForDate = (date: string): number => {
     const minWage = getNetMinWageForDate(date);

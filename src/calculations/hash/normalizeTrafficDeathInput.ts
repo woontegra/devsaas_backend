@@ -65,6 +65,12 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
       incomeMode: income?.incomeMode ?? "minWage",
       fixedAmount: normalizeMoneyOrNull(income?.fixedAmount),
       averageNetResult: normalizeMoneyOrNull(income?.averageNetResult),
+      ...(income?.incomeMode === "coefficient"
+        ? {
+            coefficientKnownWage: normalizeMoneyOrNull(income.coefficientKnownWage),
+            coefficientMinWage: normalizeMoneyOrNull(income.coefficientMinWage),
+          }
+        : {}),
     },
     nonWorkingSelectedIncome: normalizeMoneyOrNull(draft.nonWorkingSelectedIncome),
     beneficiaries: (draft.beneficiaries ?? []).map((b) => ({

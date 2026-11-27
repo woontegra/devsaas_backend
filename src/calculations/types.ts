@@ -194,7 +194,7 @@ export interface AverageIncomeSource {
   netAmount?: number;
 }
 
-export type IncomeMode = "minWage" | "fixed" | "average";
+export type IncomeMode = "minWage" | "fixed" | "average" | "coefficient";
 
 export interface AccidentIncomeBlock {
   incomeMode: IncomeMode;
@@ -202,6 +202,10 @@ export interface AccidentIncomeBlock {
   useAverage?: boolean;
   averageSources: AverageIncomeSource[];
   averageNetResult?: number;
+  /** Katsayı modu: bilinen net ücret */
+  coefficientKnownWage?: number | null;
+  /** Katsayı modu: kullanıcının girdiği net asgari ücret */
+  coefficientMinWage?: number | null;
 }
 
 export interface CaregiverExpenseRow {
@@ -446,6 +450,8 @@ export interface DeceasedFamilyInfo {
   militaryStatus: DeceasedMilitaryStatus | null;
   militaryServiceStartDate?: string | null;
   militaryServiceDurationMonths?: 6 | 12 | null;
+  /** Askerlik yapmamış: öğrenim bitişi ile askerlik arasındaki ara (yıl). Varsayılan 1. */
+  militaryGapYears?: 1 | 2 | null;
   educationStatus?: DeceasedChildEducationLevel | null;
   educationOtherDescription?: string;
   hasChildren: boolean | null;

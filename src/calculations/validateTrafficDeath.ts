@@ -18,7 +18,9 @@ import {
   parseIsoDate,
 } from "./validationHelpers.js";
 import { validateAccidentIncome } from "./validateAccidentIncome.js";
+import { isSchoolEducationLevel } from "./trafficDeath/supportPeriods/parseContext.js";
 import {
+  usesLegacyNonWorkingIncome,
   isTrafficDeathIncomeSectionComplete,
   resolveTrafficDeathEffectiveNetIncome,
 } from "./trafficDeathIncomeUtils.js";
@@ -262,7 +264,8 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
 
   if (draft.employmentStatus !== "WORKING" && draft.employmentStatus !== "NOT_WORKING") {
     pushError(errors, "employmentStatus", "REQUIRED", "Çalışma durumu seçilmelidir.");
-  } else if (draft.employmentStatus === "WORKING") {
+  } else if (!usesLegacyNonWorkingIncome(draft)) {
+    // Çalışsın ya da çalışmasın gelir aynı gelir bölümüyle girilir.
     validateAccidentIncome(errors, warnings, draft.accidentIncome, common.eventDate);
   } else {
     const selected = draft.nonWorkingSelectedIncome;
@@ -289,18 +292,26 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
   validateTrafficDeathFaultRates(errors, warnings, draft);
 
   const educationEnd = draft.educationExpenseDeduction?.educationEndDate?.trim() ?? "";
+  if (!educationEnd && isSchoolEducationLevel(draft.deceasedFamilyInfo?.educationStatus)) {
+    pushError(
+      errors,
+      "deceased.educationEndDate",
+      "REQUIRED",
+      "Müteveffa okula gidiyorsa öğrenimin bitirileceği tarih girilmelidir."
+    );
+  }
   if (educationEnd) {
     if (!isValidIsoDateOnly(educationEnd)) {
       pushError(
         errors,
-        "educationExpenseDeduction.educationEndDate",
+        "deceased.educationEndDate",
         "INVALID_DATE",
         "Öğrenimin bitirileceği tarih geçersiz."
       );
     } else if (isValidIsoDateOnly(common.eventDate) && educationEnd < common.eventDate) {
       pushError(
         errors,
-        "educationExpenseDeduction.educationEndDate",
+        "deceased.educationEndDate",
         "INVALID_DATE_ORDER",
         "Öğrenimin bitirileceği tarih kaza tarihinden önce olamaz."
       );

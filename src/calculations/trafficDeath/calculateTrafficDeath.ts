@@ -158,7 +158,7 @@ function applyClaimantInsurancePayments(
     const cascoDetails = casco.get(c.claimantId) ?? [];
     const updatedZmtsPaymentAmount = roundMoney(zmtsDetails.reduce((s, d) => s + d.updatedAmount, 0));
     const updatedCascoPaymentAmount = roundMoney(cascoDetails.reduce((s, d) => s + d.updatedAmount, 0));
-    const afterMarriage = c.lossAfterMarriageProbability ?? 0;
+    const afterMarriage = c.lossAfterEducationExpense ?? c.lossAfterMarriageProbability ?? 0;
     return {
       ...c,
       updatedZmtsPaymentAmount,
@@ -462,9 +462,37 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
       lossAfterMarriageProbability,
     };
   });
-  const claimantLosses = applyClaimantInsurancePayments(marriedClaimants, draft, warnings);
+  // Yetiştirme gideri: kusur indiriminden sonra babanınki babanın, annenin annenin tazminatından düşülür.
+  const educationExpenseDeduction = calculateEducationExpenseDeduction(draft);
+  const rearingByClaimant = new Map<string, number>();
+  if (educationExpenseDeduction?.status === "READY") {
+    if (educationExpenseDeduction.father) {
+      rearingByClaimant.set(educationExpenseDeduction.father.claimantId, educationExpenseDeduction.fatherTotal);
+    }
+    if (educationExpenseDeduction.mother) {
+      rearingByClaimant.set(educationExpenseDeduction.mother.claimantId, educationExpenseDeduction.motherTotal);
+    }
+  }
+  const rearedClaimants = marriedClaimants.map((c) => {
+    const base = c.lossAfterMarriageProbability ?? 0;
+    const expense = rearingByClaimant.get(c.claimantId);
+    if (expense == null || expense <= 0) return { ...c, lossAfterEducationExpense: base };
+    const deducted = roundMoney(Math.min(base, expense));
+    return {
+      ...c,
+      educationExpenseDeductionAmount: deducted,
+      lossAfterEducationExpense: roundMoney(Math.max(0, base - expense)),
+    };
+  });
+  const claimantLosses = applyClaimantInsurancePayments(rearedClaimants, draft, warnings);
   const totalAfterMarriageProbability = roundMoney(
     claimantLosses.reduce((s, c) => s + (c.lossAfterMarriageProbability ?? 0), 0)
+  );
+  const totalAfterEducationExpense = roundMoney(
+    claimantLosses.reduce((s, c) => s + (c.lossAfterEducationExpense ?? 0), 0)
+  );
+  const educationExpenseDeductionTotal = roundMoney(
+    claimantLosses.reduce((s, c) => s + (c.educationExpenseDeductionAmount ?? 0), 0)
   );
   const updatedZmtsPaymentTotal = roundMoney(
     claimantLosses.reduce((s, c) => s + (c.updatedZmtsPaymentAmount ?? 0), 0)
@@ -476,10 +504,9 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
     claimantLosses.reduce((s, c) => s + (c.lossAfterInsurancePayments ?? 0), 0)
   );
   const garameResponsibilityShares = computeGarameResponsibilityShares(claimantLosses, draft);
-  const educationExpenseDeduction = calculateEducationExpenseDeduction(draft);
   const paymentCards = resolveDeathPaymentCards({
     draft,
-    totalAfterMarriageProbability,
+    totalAfterMarriageProbability: totalAfterEducationExpense,
     totalAfterClaimantInsurance,
     deceasedFaultRate,
     deathExpenseTotal: deathExpenses.total,
@@ -512,6 +539,8 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
     faultDeductionAmount,
     totalAfterFault,
     totalAfterMarriageProbability,
+    totalAfterEducationExpense,
+    educationExpenseDeductionTotal,
     updatedZmtsPaymentTotal,
     updatedCascoPaymentTotal,
     totalAfterClaimantInsurance,
