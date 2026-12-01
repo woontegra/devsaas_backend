@@ -84,6 +84,7 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     marriageProbabilityDeduction: {
       under18ChildCount: coerceUnder18ChildCount(draft.marriageProbabilityDeduction?.under18ChildCount),
     },
+    ...(draft.educationExpenseDeduction?.includeMother === true ? { educationIncludeMother: true } : {}),
     capitalValueDocuments: (draft.capitalValueDocuments ?? []).map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),
       ...(d.beneficiaryId?.trim() ? { beneficiaryId: d.beneficiaryId.trim() } : {}),

@@ -688,7 +688,7 @@ export function buildTrafficDeathReportModel(
           educationExpenseFuture
             ? `İşleyecek dönem: hesap tarihi net asgari ücreti baz alınarak mevcut %10 artış / %10 iskonto (KN) motoru${educationExpenseResult!.futureBaseNetMinWage != null ? ` (baz ${formatMoney(educationExpenseResult!.futureBaseNetMinWage)})` : ""}.`
             : null,
-          "Bu tutarlar nihai zarara bu sürümde otomatik mahsup edilmez.",
+          "Yetiştirme gideri, müteveffa kusur indiriminden önce ilgili ebeveynin toplam zararından düşülmüştür.",
         ]
           .filter(Boolean)
           .join(" ")
@@ -722,11 +722,14 @@ export function buildTrafficDeathReportModel(
     }));
   });
 
+  // Yetiştirme gideri varsa kusurdan önce düşüldüğü için ayrı sütun olarak gösterilir.
+  const hasEducationColumn = result.claimantLosses.some((r) => (r.educationExpenseDeductionAmount ?? 0) > 0);
   const lossCalculationRows = result.claimantLosses.map((row) => [
     claimantLabel(row.claimantName, row.relationLabel),
     formatMoney(row.processedLoss),
     formatMoney(row.futureLoss),
     formatMoney(row.totalLoss),
+    ...(hasEducationColumn ? [formatMoney(row.educationExpenseDeductionAmount ?? 0)] : []),
     formatMoney(row.lossAfterDeceasedFault),
     formatMoney(row.lossAfterMarriageProbability),
   ]);
@@ -817,7 +820,15 @@ export function buildTrafficDeathReportModel(
     educationExpenseSummary,
     educationExpenseNote,
     lossCalculation: {
-      columns: ["Hak Sahibi", "İşlemiş", "İşleyecek", "Toplam", "Kusur Sonrası", "Evlenme İndirimi Sonrası"],
+      columns: [
+        "Hak Sahibi",
+        "İşlemiş",
+        "İşleyecek",
+        "Toplam",
+        ...(hasEducationColumn ? ["Yetiştirme Gideri"] : []),
+        "Kusur Sonrası",
+        "Evlenme İndirimi Sonrası",
+      ],
       rows: lossCalculationRows,
       footer: [
         [
@@ -825,6 +836,7 @@ export function buildTrafficDeathReportModel(
           "",
           "",
           "",
+          ...(hasEducationColumn ? [formatMoney(result.educationExpenseDeductionTotal ?? 0)] : []),
           formatMoney(result.totalAfterFault),
           formatMoney(result.totalAfterMarriageProbability ?? result.totalAfterFault),
         ],

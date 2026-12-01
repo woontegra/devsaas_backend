@@ -12,7 +12,7 @@ import { resolveLifeExpectancy } from "./resolveLifeExpectancy.js";
 import { calculateInsuranceDeductions } from "./calculateInsuranceDeductions.js";
 import { calculateCaregiver } from "./calculateCaregiver.js";
 import { roundMoney } from "./money.js";
-import type { TrafficInjuryCalculationResult } from "./types.js";
+import type { OtherExpenseRow, TrafficInjuryCalculationResult } from "./types.js";
 import { assertDisabilityStartDateForCalculation } from "../disabilityStartDateValidation.js";
 
 function sumPsd(documents: TrafficInjuryDraft["capitalValueDocuments"]): number {
@@ -54,8 +54,29 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
   const caregiver = calculateCaregiver(draft, life.probableLifeEndDate, warnings);
   const caregiverTotal = caregiver?.total ?? 0;
 
+  // Hastane ve yol masrafları: her biri ayrı ayrı davacı kusuru düşülerek nihai tazminata eklenir.
+  const injuredFaultForExpenses = draft.liability.injuredFaultRatio ?? 0;
+  const otherExpenses: OtherExpenseRow[] = [
+    ...(draft.hospitalExpenses ?? []).map((e) => ({ kind: "HOSPITAL" as const, e })),
+    ...(draft.travelExpenses ?? []).map((e) => ({ kind: "TRAVEL" as const, e })),
+  ]
+    .filter(({ e }) => typeof e.amount === "number" && e.amount > 0)
+    .map(({ kind, e }) => {
+      const f = applyFault(roundMoney(e.amount), injuredFaultForExpenses);
+      return {
+        kind,
+        name: e.name?.trim() || "",
+        amount: roundMoney(e.amount),
+        faultDeduction: f.faultDeductionAmount,
+        afterFault: f.totalAfterFault,
+      };
+    });
+  const otherExpensesTotal = roundMoney(otherExpenses.reduce((s, r) => s + r.amount, 0));
+  const otherExpensesFaultDeduction = roundMoney(otherExpenses.reduce((s, r) => s + r.faultDeduction, 0));
+  const otherExpensesAfterFault = roundMoney(otherExpenses.reduce((s, r) => s + r.afterFault, 0));
+
   const totalDamageBeforeFault = roundMoney(
-    temporaryIncapacityTotal + processedPermanentTotal + futurePermanentTotal + caregiverTotal
+    temporaryIncapacityTotal + processedPermanentTotal + futurePermanentTotal + caregiverTotal + otherExpensesTotal
   );
 
   const injuredFaultRatio = draft.liability.injuredFaultRatio ?? 0;
@@ -70,18 +91,43 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     faultDeductionAmount: roundMoney(
       temporaryFault.faultDeductionAmount +
         permanentFault.faultDeductionAmount +
-        caregiverFault.faultDeductionAmount
+        caregiverFault.faultDeductionAmount +
+        otherExpensesFaultDeduction
     ),
     totalAfterFault: roundMoney(
-      temporaryFault.totalAfterFault + permanentFault.totalAfterFault + caregiverFault.totalAfterFault
+      temporaryFault.totalAfterFault +
+        permanentFault.totalAfterFault +
+        caregiverFault.totalAfterFault +
+        otherExpensesAfterFault
     ),
   };
 
-  const psdTotal = sumPsd(draft.capitalValueDocuments);
-  const psd = applyCapitalValueDeduction(fault.totalAfterFault, psdTotal, fault.injuredFaultRate);
+  // Sosyal yardım (SGK geçici iş göremezlik) ödeneği: davacının kusuru dışında kalan kısmı
+  // kusur sonrası geçici iş göremezlik zararından düşülür (0'ın altına inmez).
+  const socialAidTotal = sumPsd(draft.sosyalYardimOdenekleri ?? []);
+  const socialAidDeductible = roundMoney(socialAidTotal * (1 - fault.injuredFaultRate / 100));
+  const socialAidApplied = roundMoney(Math.min(socialAidDeductible, temporaryFault.totalAfterFault));
+  const temporaryIncapacityAfterSocialAid = roundMoney(temporaryFault.totalAfterFault - socialAidApplied);
+  const totalAfterSocialAid = roundMoney(fault.totalAfterFault - socialAidApplied);
 
-  const finalCompensationBeforeInsurance = psd.totalAfterPSD;
-  const insurance = calculateInsuranceDeductions(draft, finalCompensationBeforeInsurance, warnings);
+  // PSD, ZMTS ve Kasko yalnızca kusur sonrası MALULİYET zararından düşülür (0'ın altına inmez).
+  // Geçici iş göremezlik (ödenek sonrası) ve bakıcı gideri olduğu gibi kalır.
+  const psdTotal = sumPsd(draft.capitalValueDocuments);
+  const psdOnPermanent = applyCapitalValueDeduction(permanentFault.totalAfterFault, psdTotal, fault.injuredFaultRate);
+  const permanentAfterPSD = psdOnPermanent.totalAfterPSD;
+  const insurance = calculateInsuranceDeductions(draft, permanentAfterPSD, warnings);
+  const permanentAfterInsurance = insurance.finalCompensationAfterInsurance;
+  const otherAfterDeductions = roundMoney(
+    temporaryIncapacityAfterSocialAid + caregiverFault.totalAfterFault + otherExpensesAfterFault
+  );
+
+  const finalCompensationBeforeInsurance = roundMoney(otherAfterDeductions + permanentAfterPSD);
+  const finalCompensationAfterInsurance = roundMoney(otherAfterDeductions + permanentAfterInsurance);
+  const psd = {
+    psdTotal: psdOnPermanent.psdTotal,
+    psdDeductibleAfterFault: psdOnPermanent.psdDeductibleAfterFault,
+    totalAfterPSD: finalCompensationBeforeInsurance,
+  };
 
   return {
     resolvedIncome: {
@@ -108,8 +154,17 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     permanentTotal,
     permanentFaultDeduction: permanentFault.faultDeductionAmount,
     permanentAfterFault: permanentFault.totalAfterFault,
+    socialAidTotal,
+    socialAidDeductible,
+    socialAidApplied,
+    temporaryIncapacityAfterSocialAid,
+    totalAfterSocialAid,
     caregiver,
     caregiverTotal,
+    otherExpenses,
+    otherExpensesTotal,
+    otherExpensesFaultDeduction,
+    otherExpensesAfterFault,
     caregiverFaultDeduction: caregiverFault.faultDeductionAmount,
     caregiverAfterFault: caregiverFault.totalAfterFault,
     psdTotal: psd.psdTotal,
@@ -124,10 +179,12 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
       zmts: insurance.zmts,
       casco: insurance.casco,
     },
-    finalCompensationAfterInsurance: insurance.finalCompensationAfterInsurance,
+    finalCompensationAfterInsurance,
+    permanentAfterPSD,
+    permanentAfterInsurance,
     insuranceClaimContext: {
       claimAmountBeforeGarame: finalCompensationBeforeInsurance,
-      claimAmountAfterInsurance: insurance.finalCompensationAfterInsurance,
+      claimAmountAfterInsurance: finalCompensationAfterInsurance,
       totalDamageBeforeFault,
       totalAfterFault: fault.totalAfterFault,
       totalAfterPSD: psd.totalAfterPSD,

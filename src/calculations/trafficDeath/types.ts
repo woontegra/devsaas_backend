@@ -58,16 +58,16 @@ export interface TrafficDeathClaimantLoss {
   totalLoss: number;
   /** Bu satıra uygulanan müteveffa kusur oranı. Eski kayıtlarda yoktur. */
   deceasedFaultRate?: number;
-  /** totalLoss üzerine kusur bir kez uygulandıktan sonra kalan zarar. */
+  /** (totalLoss − yetiştirme gideri) üzerine kusur bir kez uygulandıktan sonra kalan zarar. */
   lossAfterDeceasedFault?: number;
   /** Yalnız eş satırında kusur sonrası tutara uygulanan nihai evlenme ihtimali oranı. */
   marriageProbabilityRate?: number;
   marriageProbabilityApplied?: boolean;
   /** Evlenme ihtimali indirimi sonrası kalan zarar. Eş dışında kusur sonrası tutarla aynıdır. */
   lossAfterMarriageProbability?: number;
-  /** Yalnız anne/baba satırında: kusur sonrası tutardan düşülen yetiştirme gideri. */
+  /** Yalnız anne/baba satırında: kusur indiriminden ÖNCE toplam zarardan düşülen yetiştirme gideri. */
   educationExpenseDeductionAmount?: number;
-  /** Yetiştirme gideri düşüldükten sonra kalan zarar (0'ın altına inmez). Anne/baba dışında evlenme sonrası tutarla aynıdır. */
+  /** Geriye uyum: artık evlenme ihtimali sonrası tutarla aynıdır (yetiştirme gideri kusurdan önce düşülür). */
   lossAfterEducationExpense?: number;
   /** ZMTS ana para + ödeme tarihinden hesap tarihine yasal faiz. */
   updatedZmtsPaymentAmount?: number;

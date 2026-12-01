@@ -43,6 +43,15 @@ export interface CaregiverPeriodRow {
   kind: "processed" | "future";
 }
 
+/** Hastane / yol masrafı: her biri ayrı kusur indirimiyle */
+export interface OtherExpenseRow {
+  kind: "HOSPITAL" | "TRAVEL";
+  name: string;
+  amount: number;
+  faultDeduction: number;
+  afterFault: number;
+}
+
 export interface CaregiverResult {
   startDate: string;
   endDate: string;
@@ -156,6 +165,21 @@ export interface TrafficInjuryCalculationResult {
   permanentTotal: number;
   permanentFaultDeduction: number;
   permanentAfterFault: number;
+  /** Kusur sonrası maluliyetten PSD düşüldükten sonra kalan (PSD/ZMTS/Kasko yalnız maluliyetten düşülür) */
+  permanentAfterPSD?: number;
+  /** PSD, ZMTS ve Kasko düşüldükten sonra kalan maluliyet zararı */
+  permanentAfterInsurance?: number;
+  /** Sosyal yardım (geçici iş göremezlik) ödeneği: toplam, kusur dışı kısmı, fiilen düşülen */
+  socialAidTotal?: number;
+  socialAidDeductible?: number;
+  socialAidApplied?: number;
+  temporaryIncapacityAfterSocialAid?: number;
+  totalAfterSocialAid?: number;
+  /** Hastane ve yol masrafları (her biri ayrı kusur indirimiyle nihai tazminata eklenir) */
+  otherExpenses?: OtherExpenseRow[];
+  otherExpensesTotal?: number;
+  otherExpensesFaultDeduction?: number;
+  otherExpensesAfterFault?: number;
   /** Bakıcı gideri (yoksa null) ve ayrı kusur indirimi */
   caregiver: CaregiverResult | null;
   caregiverTotal: number;

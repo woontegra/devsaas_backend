@@ -482,6 +482,11 @@ export interface EducationExpenseDeductionState {
   notes: string;
   /** ISO yyyy-MM-dd. Yoksa hesap üretilmez (eski kayıt uyumu). */
   educationEndDate?: string;
+  /**
+   * Baba hak sahibiyken annenin de yetiştirme giderine dahil edilip edilmeyeceği.
+   * Baba yoksa anne her zaman dahildir. Yoksa/false: yalnız baba.
+   */
+  includeMother?: boolean;
 }
 
 export interface TrafficDeathDraft extends DraftBase {

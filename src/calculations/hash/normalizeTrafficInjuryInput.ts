@@ -120,6 +120,21 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
           }
         : {}),
     },
+    // Hastane / yol masrafları hesaba girer; yalnızca tutar varsa eklenir.
+    ...([...(draft.hospitalExpenses ?? []), ...(draft.travelExpenses ?? [])].some((e) => (e.amount ?? 0) > 0)
+      ? {
+          hospitalExpenses: (draft.hospitalExpenses ?? []).map((e) => normalizeMoney(e.amount)),
+          travelExpenses: (draft.travelExpenses ?? []).map((e) => normalizeMoney(e.amount)),
+        }
+      : {}),
+    // Sosyal yardım ödeneği hesaba girer; yalnızca tutar varsa eklenir (eski kayıtların özeti değişmesin).
+    ...((draft.sosyalYardimOdenekleri ?? []).some((d) => (d.amount ?? 0) > 0)
+      ? {
+          sosyalYardimOdenekleri: (draft.sosyalYardimOdenekleri ?? []).map((d) => ({
+            amount: normalizeMoneyOrNull(d.amount),
+          })),
+        }
+      : {}),
     capitalValueDocuments: draft.capitalValueDocuments.map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),
     })),

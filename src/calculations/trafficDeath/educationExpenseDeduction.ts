@@ -169,8 +169,11 @@ export function calculateEducationExpenseDeduction(
   const educationEndDate = draft.educationExpenseDeduction?.educationEndDate?.trim() || "";
   const startDate = draft.common.eventDate?.trim() || "";
   const calculationDate = draft.common.calculationDate?.trim() || "";
-  const father = findParent(draft, "father");
-  const mother = findParent(draft, "mother");
+  const fatherFound = findParent(draft, "father");
+  const motherFound = findParent(draft, "mother");
+  // Baba varsa her zaman dahil; anne yalnızca kullanıcı seçerse. Baba yoksa anne zorunlu olarak dahil.
+  const father = fatherFound;
+  const mother = fatherFound ? (draft.educationExpenseDeduction?.includeMother === true ? motherFound : null) : motherFound;
 
   if (!educationEndDate) {
     return emptyResult("NO_END_DATE", {

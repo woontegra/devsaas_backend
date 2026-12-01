@@ -427,13 +427,29 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
   // Garame kapalıyken dava dışı kişiler bu kart/toplamlara girmez (pay oranlarında kalırlar).
   // Hak sahipleri dosya sırası (beneficiaries); alfabetik yeniden sıralama yapılmaz.
   const beneficiaryOrder = new Map(draft.beneficiaries.map((b, i) => [b.id, i]));
+  // Yetiştirme gideri: kusur indiriminden ÖNCE babanınki babanın, annenin annenin toplam zararından düşülür;
+  // kusur indirimi kalan tutara uygulanır.
+  const educationExpenseDeduction = calculateEducationExpenseDeduction(draft);
+  const rearingByClaimant = new Map<string, number>();
+  if (educationExpenseDeduction?.status === "READY") {
+    if (educationExpenseDeduction.father) {
+      rearingByClaimant.set(educationExpenseDeduction.father.claimantId, educationExpenseDeduction.fatherTotal);
+    }
+    if (educationExpenseDeduction.mother) {
+      rearingByClaimant.set(educationExpenseDeduction.mother.claimantId, educationExpenseDeduction.motherTotal);
+    }
+  }
   const filteredClaimants = [...lossMap.values()]
     .filter((c) => c.claimantId !== "deceased")
     .filter((c) => includeClaimantInLawsuitLosses(c.claimantStatus, garameMode))
     .map((c) => {
-      const fault = applyFault(c.totalLoss, deceasedFaultRate);
+      const expense = rearingByClaimant.get(c.claimantId) ?? 0;
+      const educationDeducted = expense > 0 ? roundMoney(Math.min(c.totalLoss, expense)) : 0;
+      const baseForFault = roundMoney(c.totalLoss - educationDeducted);
+      const fault = applyFault(baseForFault, deceasedFaultRate);
       return {
         ...c,
+        ...(educationDeducted > 0 ? { educationExpenseDeductionAmount: educationDeducted } : {}),
         deceasedFaultRate: fault.injuredFaultRate,
         lossAfterDeceasedFault: fault.totalAfterFault,
       };
@@ -448,7 +464,10 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
   const totalAfterFault = roundMoney(
     filteredClaimants.reduce((s, c) => s + (c.lossAfterDeceasedFault ?? 0), 0)
   );
-  const faultDeductionAmount = roundMoney(totalSupportLoss - totalAfterFault);
+  const educationBeforeFaultTotal = roundMoney(
+    filteredClaimants.reduce((s, c) => s + (c.educationExpenseDeductionAmount ?? 0), 0)
+  );
+  const faultDeductionAmount = roundMoney(totalSupportLoss - educationBeforeFaultTotal - totalAfterFault);
 
   const marriageProbability = resolveMarriageProbability(draft);
   const marriageRate = marriageProbability.applied ? marriageProbability.finalMarriageProbabilityRate : 0;
@@ -465,28 +484,11 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
       lossAfterMarriageProbability,
     };
   });
-  // Yetiştirme gideri: kusur indiriminden sonra babanınki babanın, annenin annenin tazminatından düşülür.
-  const educationExpenseDeduction = calculateEducationExpenseDeduction(draft);
-  const rearingByClaimant = new Map<string, number>();
-  if (educationExpenseDeduction?.status === "READY") {
-    if (educationExpenseDeduction.father) {
-      rearingByClaimant.set(educationExpenseDeduction.father.claimantId, educationExpenseDeduction.fatherTotal);
-    }
-    if (educationExpenseDeduction.mother) {
-      rearingByClaimant.set(educationExpenseDeduction.mother.claimantId, educationExpenseDeduction.motherTotal);
-    }
-  }
-  const rearedClaimants = marriedClaimants.map((c) => {
-    const base = c.lossAfterMarriageProbability ?? 0;
-    const expense = rearingByClaimant.get(c.claimantId);
-    if (expense == null || expense <= 0) return { ...c, lossAfterEducationExpense: base };
-    const deducted = roundMoney(Math.min(base, expense));
-    return {
-      ...c,
-      educationExpenseDeductionAmount: deducted,
-      lossAfterEducationExpense: roundMoney(Math.max(0, base - expense)),
-    };
-  });
+  // Yetiştirme gideri kusurdan önce düşüldü; buradan sonraki adımlar evlenme sonrası tutarla devam eder.
+  const rearedClaimants = marriedClaimants.map((c) => ({
+    ...c,
+    lossAfterEducationExpense: c.lossAfterMarriageProbability ?? 0,
+  }));
   // Peşin sermaye değeri: belge hangi hak sahibine bağlandıysa, müteveffa kusuru düşüldükten
   // sonra o kişinin zararından (evlenme ihtimali ve yetiştirme giderinden sonra, sigortadan önce) düşülür.
   const psdByClaimant = new Map<string, number>();

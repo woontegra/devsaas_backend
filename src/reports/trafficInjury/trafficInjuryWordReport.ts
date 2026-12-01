@@ -193,12 +193,23 @@ function buildConclusionParagraph(draft: TrafficInjuryDraft, result: TrafficInju
     `toplam zarar ${formatMoney(result.totalDamageBeforeFault)} olarak hesaplanmıştır. ` +
     `Davacı kusur oranı ${formatPercent(result.injuredFaultRate)} geçici iş göremezlik, maluliyet${result.caregiver ? " ve bakıcı gideri" : ""} zararlarına ayrı ayrı uygulanması sonucunda ` +
     `kusur sonrası geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityAfterFault)}, ` +
+    ((result.socialAidApplied ?? 0) > 0
+      ? `kusur sonrası geçici iş göremezlik zararından sosyal yardım ödeneğinin davacı kusuru dışında kalan ${formatMoney(result.socialAidApplied ?? 0)} tutarındaki kısmı düşülerek ${formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)}, `
+      : "") +
     `kusur sonrası maluliyet zararı ${formatMoney(result.permanentAfterFault)}` +
     (result.caregiver ? `, kusur sonrası bakıcı gideri ${formatMoney(result.caregiverAfterFault)}` : "") +
-    ` olmak üzere kusur sonrası toplam zarar ${formatMoney(result.totalAfterFault)}, ` +
-    `toplam ${formatMoney(result.psdTotal)} tutarındaki pasif dönem geliri (PSD) mahsup edilmesi sonucunda ` +
-    `PSD sonrası zarar ${formatMoney(result.totalAfterPSD)}; sigorta/garame öncesi nihai tazminat ${formatMoney(result.finalCompensationBeforeInsurance)} olarak tespit edilmiştir. ` +
-    insurancePart +
+    ` olmak üzere kusur sonrası toplam zarar ${formatMoney(result.totalAfterFault)} olarak hesaplanmıştır. ` +
+    (result.permanentAfterPSD != null
+      ? `Peşin sermaye değeri (PSD) ve ZMTS / Kasko ödemeleri yalnızca kusur sonrası maluliyet zararından düşülmüş; ` +
+        ((result.psdDeductibleAfterFault ?? 0) > 0
+          ? `toplam ${formatMoney(result.psdTotal)} PSD'nin kusur sonrası ${formatMoney(result.psdDeductibleAfterFault)} tutarındaki kısmı düşülerek maluliyet ${formatMoney(result.permanentAfterPSD)}, `
+          : "") +
+        (hasInsurance
+          ? `ZMTS ${formatMoney(ins.zmts.deductionTotal)} ve Kasko ${formatMoney(ins.casco.deductionTotal)} faizli ödemeleri düşülerek maluliyet ${formatMoney(result.permanentAfterInsurance ?? 0)} `
+          : `mahsup sonrası maluliyet ${formatMoney(result.permanentAfterInsurance ?? 0)} `) +
+        `olarak bulunmuştur. Geçici iş göremezlik${result.caregiver ? ", bakıcı gideri" : ""}${(result.otherExpenses ?? []).length > 0 ? ", kusur sonrası hastane/yol masrafları" : ""} ve mahsup sonrası maluliyet toplanarak nihai tazminat ${formatMoney(result.finalCompensationAfterInsurance)} olarak tespit edilmiştir. `
+      : `Toplam ${formatMoney(result.psdTotal)} tutarındaki PSD mahsup edilmesi sonucunda PSD sonrası zarar ${formatMoney(result.totalAfterPSD)}; sigorta/garame öncesi nihai tazminat ${formatMoney(result.finalCompensationBeforeInsurance)} olarak tespit edilmiştir. ` +
+        insurancePart) +
     `Bu rapor, hesap motoru çıktısının özetidir; kullanıcı gerekli gördüğü hallerde metni düzenleyebilir.`
   );
 }
@@ -289,6 +300,34 @@ function caregiverSection(result: TrafficInjuryCalculationResult): Array<Instanc
     ])
   );
   return blocks;
+}
+
+function otherExpenseTitle(kind: "HOSPITAL" | "TRAVEL", name: string): string {
+  const base = kind === "HOSPITAL" ? "Hastane masrafı" : "Yol masrafı";
+  return name ? `${base} (${name})` : base;
+}
+
+function otherExpensesSection(result: TrafficInjuryCalculationResult): Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> {
+  const rows = result.otherExpenses ?? [];
+  if (rows.length === 0) return [];
+  return [
+    heading("9-B. Diğer Masraflar"),
+    dataTable(
+      ["Masraf", "Tutar", `Davacı kusuru (${formatPercent(result.injuredFaultRate)})`, "Kusur sonrası"],
+      rows.map((r) => [
+        otherExpenseTitle(r.kind, r.name),
+        formatMoney(r.amount),
+        `− ${formatMoney(r.faultDeduction)}`,
+        formatMoney(r.afterFault),
+      ]),
+      [
+        "Toplam",
+        formatMoney(result.otherExpensesTotal ?? 0),
+        `− ${formatMoney(result.otherExpensesFaultDeduction ?? 0)}`,
+        formatMoney(result.otherExpensesAfterFault ?? 0),
+      ]
+    ),
+  ];
 }
 
 function tempTable(result: TrafficInjuryCalculationResult): InstanceType<typeof Table> {
@@ -568,6 +607,7 @@ export function buildTrafficInjuryWordDocument(
     futureTable(result),
 
     ...caregiverSection(result),
+    ...otherExpensesSection(result),
 
     heading("10. Toplam ve İndirimler"),
     kvTable([
@@ -577,6 +617,16 @@ export function buildTrafficInjuryWordDocument(
         formatMoney(result.temporaryIncapacityFaultDeduction),
       ],
       ["Kusur sonrası geçici İG", formatMoney(result.temporaryIncapacityAfterFault)],
+      ...((result.socialAidApplied ?? 0) > 0
+        ? ([
+            ["Sosyal yardım (geçici iş göremezlik) ödeneği", formatMoney(result.socialAidTotal ?? 0)],
+            [
+              `Düşülen kısım (davacı kusuru %${result.injuredFaultRate} hariç)`,
+              formatMoney(result.socialAidApplied ?? 0),
+            ],
+            ["Ödenek sonrası geçici İG", formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)],
+          ] as Array<[string, string]>)
+        : []),
       ["İşlemiş dönem toplamı", formatMoney(result.processedPermanentTotal)],
       ["İşleyecek dönem toplamı", formatMoney(result.futurePermanentTotal)],
       ["Maluliyet toplamı", formatMoney(result.permanentTotal)],
@@ -593,17 +643,49 @@ export function buildTrafficInjuryWordDocument(
           ] as Array<[string, string]>)
         : []),
       ["Kusur sonrası toplam zarar", formatMoney(result.totalAfterFault)],
-      ["Toplam PSD", formatMoney(result.psdTotal)],
-      ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],
-      ["PSD sonrası zarar", formatMoney(result.totalAfterPSD)],
-      ["Sigorta/garame öncesi nihai tazminat", formatMoney(result.finalCompensationBeforeInsurance)],
-      ["ZMTS ana para toplamı", formatMoney(result.insuranceDeductions.zmts.principalTotal)],
-      ["ZMTS yasal faiz toplamı", formatMoney(result.insuranceDeductions.zmts.interestTotal)],
-      ["ZMTS faizli mahsup toplamı", formatMoney(result.insuranceDeductions.zmts.deductionTotal)],
-      ["Kasko ana para toplamı", formatMoney(result.insuranceDeductions.casco.principalTotal)],
-      ["Kasko yasal faiz toplamı", formatMoney(result.insuranceDeductions.casco.interestTotal)],
-      ["Kasko faizli mahsup toplamı", formatMoney(result.insuranceDeductions.casco.deductionTotal)],
-      ["Sigorta ödemeleri sonrası nihai tazminat", formatMoney(result.finalCompensationAfterInsurance)],
+      ...((result.socialAidApplied ?? 0) > 0
+        ? ([["Sosyal yardım ödeneği sonrası toplam", formatMoney(result.totalAfterSocialAid ?? 0)]] as Array<[string, string]>)
+        : []),
+      ...(result.permanentAfterPSD != null
+        ? ([
+            ["Maluliyet mahsupları (PSD, ZMTS, Kasko yalnız maluliyetten düşülür)", ""],
+            ["Kusur sonrası maluliyet", formatMoney(result.permanentAfterFault)],
+            ...((result.psdDeductibleAfterFault ?? 0) > 0
+              ? [
+                  [
+                    `Peşin sermaye değeri (${formatMoney(result.psdTotal)} × %${Math.round((100 - result.injuredFaultRate) * 100) / 100})`,
+                    `− ${formatMoney(result.psdDeductibleAfterFault)}`,
+                  ],
+                  ["PSD sonrası maluliyet", formatMoney(result.permanentAfterPSD)],
+                ]
+              : []),
+            ...(result.insuranceDeductions.zmts.deductionTotal > 0
+              ? [["ZMTS ödemesi (ana para + yasal faiz)", `− ${formatMoney(result.insuranceDeductions.zmts.deductionTotal)}`]]
+              : []),
+            ...(result.insuranceDeductions.casco.deductionTotal > 0
+              ? [["Kasko ödemesi (ana para + yasal faiz)", `− ${formatMoney(result.insuranceDeductions.casco.deductionTotal)}`]]
+              : []),
+            ["Mahsup sonrası maluliyet", formatMoney(result.permanentAfterInsurance ?? 0)],
+            [
+              (result.socialAidApplied ?? 0) > 0 ? "Geçici iş göremezlik (ödenek sonrası)" : "Geçici iş göremezlik (kusur sonrası)",
+              formatMoney(result.temporaryIncapacityAfterSocialAid ?? result.temporaryIncapacityAfterFault),
+            ],
+            ...(result.caregiver ? [["Bakıcı gideri (kusur sonrası)", formatMoney(result.caregiverAfterFault)]] : []),
+            ...(result.otherExpenses ?? []).map((r) => [
+              `${otherExpenseTitle(r.kind, r.name)} (kusur sonrası)`,
+              formatMoney(r.afterFault),
+            ]),
+            ["Nihai tazminat", formatMoney(result.finalCompensationAfterInsurance)],
+          ] as Array<[string, string]>)
+        : ([
+            ["Toplam PSD", formatMoney(result.psdTotal)],
+            ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],
+            ["PSD sonrası zarar", formatMoney(result.totalAfterPSD)],
+            ["Sigorta/garame öncesi nihai tazminat", formatMoney(result.finalCompensationBeforeInsurance)],
+            ["ZMTS faizli mahsup toplamı", formatMoney(result.insuranceDeductions.zmts.deductionTotal)],
+            ["Kasko faizli mahsup toplamı", formatMoney(result.insuranceDeductions.casco.deductionTotal)],
+            ["Sigorta ödemeleri sonrası nihai tazminat", formatMoney(result.finalCompensationAfterInsurance)],
+          ] as Array<[string, string]>)),
     ]),
 
     heading("11. ZMTS / Kasko / Garame"),
