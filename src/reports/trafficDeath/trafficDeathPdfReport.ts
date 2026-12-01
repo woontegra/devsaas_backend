@@ -342,6 +342,14 @@ function drawBlocks(doc: PdfDoc, layout: PdfLayout, blocks: ReportBlock[]): void
 }
 
 export async function generateTrafficDeathPdfReport(model: TrafficDeathReportModel): Promise<Buffer> {
+  return renderReportBlocksToPdf(
+    buildTrafficDeathReportBlocks(model),
+    "Trafik Kazası Destekten Yoksun Kalma Tazminatı Hesap Raporu"
+  );
+}
+
+/** Rapor bloklarını PDF'e çevirir (başka raporlar da aynı tasarımı kullanır). */
+export async function renderReportBlocksToPdf(blocks: ReportBlock[], title: string): Promise<Buffer> {
   const regular = resolveAsset(["fonts", "DejaVuSans.ttf"]);
   const bold = resolveAsset(["fonts", "DejaVuSans-Bold.ttf"]);
   if (!regular || !bold) {
@@ -352,7 +360,7 @@ export async function generateTrafficDeathPdfReport(model: TrafficDeathReportMod
     layout: "portrait",
     margins: MARGIN,
     bufferPages: true,
-    info: { Title: "Trafik Kazası Destekten Yoksun Kalma Tazminatı Hesap Raporu" },
+    info: { Title: title },
   }) as PdfDoc;
   doc.registerFont("body", regular);
   doc.registerFont("bold", bold);
@@ -366,7 +374,7 @@ export async function generateTrafficDeathPdfReport(model: TrafficDeathReportMod
     doc.on("error", (err: unknown) => reject(err));
   });
 
-  drawBlocks(doc, new PdfLayout(doc), buildTrafficDeathReportBlocks(model));
+  drawBlocks(doc, new PdfLayout(doc), blocks);
 
   const range = doc.bufferedPageRange();
   for (let index = range.start; index < range.start + range.count; index += 1) {

@@ -10,6 +10,7 @@ import { computeEffectiveTemporaryRange } from "../tempIncapacityPeriodUtils.js"
 import { resolveIncome } from "./resolveIncome.js";
 import { resolveLifeExpectancy } from "./resolveLifeExpectancy.js";
 import { calculateInsuranceDeductions } from "./calculateInsuranceDeductions.js";
+import { calculateCaregiver } from "./calculateCaregiver.js";
 import { roundMoney } from "./money.js";
 import type { TrafficInjuryCalculationResult } from "./types.js";
 import { assertDisabilityStartDateForCalculation } from "../disabilityStartDateValidation.js";
@@ -50,8 +51,11 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
   const processedPermanentTotal = processed.total;
   const futurePermanentTotal = future.total;
 
+  const caregiver = calculateCaregiver(draft, life.probableLifeEndDate, warnings);
+  const caregiverTotal = caregiver?.total ?? 0;
+
   const totalDamageBeforeFault = roundMoney(
-    temporaryIncapacityTotal + processedPermanentTotal + futurePermanentTotal
+    temporaryIncapacityTotal + processedPermanentTotal + futurePermanentTotal + caregiverTotal
   );
 
   const injuredFaultRatio = draft.liability.injuredFaultRatio ?? 0;
@@ -59,12 +63,18 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
   const temporaryFault = applyFault(temporaryIncapacityTotal, injuredFaultRatio);
   const permanentTotal = roundMoney(processedPermanentTotal + futurePermanentTotal);
   const permanentFault = applyFault(permanentTotal, injuredFaultRatio);
+  // Bakıcı giderine de kusur indirimi ayrıca uygulanır.
+  const caregiverFault = applyFault(caregiverTotal, injuredFaultRatio);
   const fault = {
     injuredFaultRate: temporaryFault.injuredFaultRate,
     faultDeductionAmount: roundMoney(
-      temporaryFault.faultDeductionAmount + permanentFault.faultDeductionAmount
+      temporaryFault.faultDeductionAmount +
+        permanentFault.faultDeductionAmount +
+        caregiverFault.faultDeductionAmount
     ),
-    totalAfterFault: roundMoney(temporaryFault.totalAfterFault + permanentFault.totalAfterFault),
+    totalAfterFault: roundMoney(
+      temporaryFault.totalAfterFault + permanentFault.totalAfterFault + caregiverFault.totalAfterFault
+    ),
   };
 
   const psdTotal = sumPsd(draft.capitalValueDocuments);
@@ -98,6 +108,10 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     permanentTotal,
     permanentFaultDeduction: permanentFault.faultDeductionAmount,
     permanentAfterFault: permanentFault.totalAfterFault,
+    caregiver,
+    caregiverTotal,
+    caregiverFaultDeduction: caregiverFault.faultDeductionAmount,
+    caregiverAfterFault: caregiverFault.totalAfterFault,
     psdTotal: psd.psdTotal,
     psdDeductibleAfterFault: psd.psdDeductibleAfterFault,
     totalAfterPSD: psd.totalAfterPSD,

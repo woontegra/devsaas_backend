@@ -56,6 +56,34 @@ export interface IndicatorResult {
   note?: string;
 }
 
+/**
+ * 2. yöntem (bilirkişi raporu usulü):
+ * - TÜFE ve Yİ-ÜFE tek kalem: iki endeksin yüzde değişimlerinin ortalaması
+ * - Döviz, gram altın, net asgari ücret, memur maaşı: ödeme günü alınan miktar × dava tarihindeki değer
+ * - Ara değerler (miktar, yüzde) 2 haneye yuvarlanır; sonuç kalemlerin ortalamasıdır.
+ */
+export interface Method2Item {
+  key: "CPI_PPI" | "USD" | "EUR" | "GOLD" | "MIN_WAGE" | "CIVIL_SERVANT";
+  label: string;
+  paymentValue: number | null;
+  paymentValueDate: string | null;
+  caseValue: number | null;
+  caseValueDate: string | null;
+  /** Ödeme günü alınan miktar (TÜFE/ÜFE için yok) */
+  quantity: number | null;
+  /** TÜFE/ÜFE: yüzde değişimler */
+  cpiChangePercent?: number;
+  ppiChangePercent?: number;
+  averageChangePercent?: number;
+  valueTl: number;
+}
+
+export interface Method2Result {
+  items: Method2Item[];
+  totalTl: number;
+  averageValue: number;
+}
+
 export interface PaymentResult {
   id?: string;
   date: string;
@@ -66,6 +94,8 @@ export interface PaymentResult {
   indicators: IndicatorResult[];
   averageRatio: number | null;
   updatedValue: number | null;
+  /** 2. yöntem sonucu (yalnızca ödeme hesaplanabildiyse) */
+  method2: Method2Result | null;
   ok: boolean;
   notes: string[];
 }
@@ -77,6 +107,8 @@ export interface DenklestiriciResult {
   payments: PaymentResult[];
   totalPaidTl: number;
   totalUpdatedValue: number | null;
+  /** 2. yöntemle toplam güncel değer */
+  totalUpdatedValueMethod2: number | null;
   notes: string[];
 }
 
@@ -416,6 +448,7 @@ function calculatePayment(
       indicators,
       averageRatio: null,
       updatedValue: null,
+      method2: null,
       ok: false,
       notes,
     };
@@ -432,9 +465,56 @@ function calculatePayment(
     indicators,
     averageRatio: avg,
     updatedValue: round(amountTl * avg, 2),
+    method2: calculateMethod2(amountTl, indicators),
     ok: true,
     notes,
   };
+}
+
+function calculateMethod2(amountTl: number, indicators: IndicatorResult[]): Method2Result {
+  const byKey = new Map(indicators.map((i) => [i.key, i]));
+  const items: Method2Item[] = [];
+  const cpi = byKey.get("CPI");
+  const ppi = byKey.get("PPI");
+  if (cpi?.status === "OK" && ppi?.status === "OK") {
+    const cpiPct = round(((cpi.ratio as number) - 1) * 100, 2);
+    const ppiPct = round(((ppi.ratio as number) - 1) * 100, 2);
+    const avgPct = round((cpiPct + ppiPct) / 2, 2);
+    items.push({
+      key: "CPI_PPI",
+      label: "TÜFE ve Yİ-ÜFE ortalaması",
+      paymentValue: null,
+      paymentValueDate: cpi.paymentValueDate,
+      caseValue: null,
+      caseValueDate: cpi.caseValueDate,
+      quantity: null,
+      cpiChangePercent: cpiPct,
+      ppiChangePercent: ppiPct,
+      averageChangePercent: avgPct,
+      valueTl: round(amountTl * (1 + avgPct / 100), 2),
+    });
+  }
+  for (const key of ["USD", "EUR", "GOLD", "MIN_WAGE", "CIVIL_SERVANT"] as const) {
+    const ind = byKey.get(key);
+    if (!ind || ind.status !== "OK" || !ind.paymentValue || !ind.caseValue) continue;
+    const qty = round(amountTl / ind.paymentValue, 2);
+    // Döviz ve altında rapor usulü: yuvarlanmış miktar × dava tarihindeki değer.
+    // Ücretlerde: tutar ÷ ödeme tarihindeki ücret × dava tarihindeki ücret (ara yuvarlama yok).
+    const isWage = key === "MIN_WAGE" || key === "CIVIL_SERVANT";
+    const valueTl = isWage ? round((amountTl / ind.paymentValue) * ind.caseValue, 2) : round(qty * ind.caseValue, 2);
+    items.push({
+      key,
+      label: ind.label,
+      paymentValue: ind.paymentValue,
+      paymentValueDate: ind.paymentValueDate,
+      caseValue: ind.caseValue,
+      caseValueDate: ind.caseValueDate,
+      quantity: qty,
+      valueTl,
+    });
+  }
+  const totalTl = round(items.reduce((s, x) => s + x.valueTl, 0), 2);
+  return { items, totalTl, averageValue: items.length ? round(totalTl / items.length, 2) : 0 };
 }
 
 export function calculateDenklestirici(input: DenklestiriciInput): DenklestiriciResult {
@@ -456,6 +536,9 @@ export function calculateDenklestirici(input: DenklestiriciInput): Denklestirici
   const totalPaidTl = round(payments.reduce((s, p) => s + p.amountTl, 0), 2);
   const allOk = payments.every((p) => p.ok);
   const totalUpdatedValue = allOk ? round(payments.reduce((s, p) => s + (p.updatedValue ?? 0), 0), 2) : null;
+  const totalUpdatedValueMethod2 = allOk
+    ? round(payments.reduce((s, p) => s + (p.method2?.averageValue ?? 0), 0), 2)
+    : null;
   if (!allOk) notes.push("Bazı ödemeler için veri eksik olduğundan toplam güncel değer hesaplanamadı.");
 
   return {
@@ -465,6 +548,7 @@ export function calculateDenklestirici(input: DenklestiriciInput): Denklestirici
     payments,
     totalPaidTl,
     totalUpdatedValue,
+    totalUpdatedValueMethod2,
     notes,
   };
 }

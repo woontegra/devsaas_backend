@@ -732,6 +732,7 @@ export function buildTrafficDeathReportModel(
   ]);
   const lossInsuranceRows = result.claimantLosses.map((row) => [
     claimantLabel(row.claimantName, row.relationLabel),
+    formatMoney(row.capitalValueDeduction ?? 0),
     formatMoney(row.updatedZmtsPaymentAmount),
     formatMoney(row.updatedCascoPaymentAmount),
     row.lossAfterInsurancePayments == null ? "—" : formatMoney(row.lossAfterInsurancePayments),
@@ -832,6 +833,7 @@ export function buildTrafficDeathReportModel(
     lossInsurance: {
       columns: [
         "Hak Sahibi",
+        "Peşin Sermaye Değeri (kusur sonrası)",
         "Sigorta Şirketinden Ödenen",
         "Kasko Şirketinden Ödenen",
         "Mahsup Sonrası Kalan Zarar",
@@ -840,6 +842,9 @@ export function buildTrafficDeathReportModel(
       footer: [
         [
           "TOPLAM",
+          formatMoney(
+            Math.round(result.claimantLosses.reduce((s, r) => s + (r.capitalValueDeduction ?? 0), 0) * 100) / 100
+          ),
           formatMoney(result.updatedZmtsPaymentTotal),
           formatMoney(result.updatedCascoPaymentTotal),
           formatMoney(result.totalAfterClaimantInsurance),

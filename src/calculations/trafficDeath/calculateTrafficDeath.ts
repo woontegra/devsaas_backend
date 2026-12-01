@@ -42,11 +42,14 @@ function isDeathGarameMode(draft: TrafficDeathDraft): boolean {
  * Pay oranları tüm aile için hesaplanır; dava dışı kişiler normal hesapta
  * hak sahibi zarar kartına ve nihai parasal toplamlara girmez.
  * Garame açıksa mevcut garame matematiği için dahil edilirler.
+ * Muhtemel eş ve farazi çocuklar (SYNTHETIC) yalnızca pay oranını belirlemek içindir;
+ * hiçbir zaman hak sahibi zarar kartına ve toplamlara girmez.
  */
 function includeClaimantInLawsuitLosses(
   claimantStatus: TrafficDeathClaimantLoss["claimantStatus"],
   garameMode: boolean
 ): boolean {
+  if (claimantStatus === "SYNTHETIC") return false;
   if (garameMode) return true;
   return claimantStatus !== "OUT_OF_CASE";
 }
@@ -158,7 +161,7 @@ function applyClaimantInsurancePayments(
     const cascoDetails = casco.get(c.claimantId) ?? [];
     const updatedZmtsPaymentAmount = roundMoney(zmtsDetails.reduce((s, d) => s + d.updatedAmount, 0));
     const updatedCascoPaymentAmount = roundMoney(cascoDetails.reduce((s, d) => s + d.updatedAmount, 0));
-    const afterMarriage = c.lossAfterEducationExpense ?? c.lossAfterMarriageProbability ?? 0;
+    const afterMarriage = c.lossAfterCapitalValue ?? c.lossAfterEducationExpense ?? c.lossAfterMarriageProbability ?? 0;
     return {
       ...c,
       updatedZmtsPaymentAmount,
@@ -185,6 +188,10 @@ function resolveDeathPaymentCards(params: {
   deceasedFaultRate: number;
   deathExpenseTotal: number;
   legacyPrior: { total: number; applied: boolean };
+  /** Hak sahibine bağlanmış ve kişi satırlarında zaten düşülmüş PSD */
+  assignedPsd: { total: number; deductible: number };
+  /** Hak sahibine bağlanmamış (eski kayıt) PSD: toplamdan düşülür */
+  unassignedPsdTotal: number;
   warnings: string[];
 }): Pick<
   TrafficDeathCalculationResult,
@@ -196,12 +203,7 @@ function resolveDeathPaymentCards(params: {
   | "totalAfterCapitalValue"
   | "insuranceDeductions"
 > {
-  const psdTotal = roundMoney(
-    (params.draft.capitalValueDocuments ?? []).reduce(
-      (s, d) => s + (typeof d.amount === "number" && d.amount > 0 ? d.amount : 0),
-      0
-    )
-  );
+  const psdTotal = roundMoney(params.assignedPsd.total + params.unassignedPsdTotal);
   const active =
     psdTotal > 0 ||
     hasEligibleInsurancePayment(params.draft.zmtsPayments) ||
@@ -216,17 +218,18 @@ function resolveDeathPaymentCards(params: {
     };
   }
 
+  // Kişiye bağlı PSD satırlarda düşüldü; burada yalnızca bağlanmamış (eski kayıt) PSD düşülür.
   const psd = applyCapitalValueDeduction(
     params.totalAfterClaimantInsurance,
-    psdTotal,
+    params.unassignedPsdTotal,
     params.deceasedFaultRate
   );
   const finalCompensation = roundMoney(psd.totalAfterPSD + params.deathExpenseTotal);
   const gross = roundMoney(params.totalAfterMarriageProbability + params.deathExpenseTotal);
   const appliedMahsup = roundMoney(Math.max(0, gross - finalCompensation));
   return {
-    psdTotal: psd.psdTotal,
-    psdDeductibleAfterFault: psd.psdDeductibleAfterFault,
+    psdTotal,
+    psdDeductibleAfterFault: roundMoney(params.assignedPsd.deductible + psd.psdDeductibleAfterFault),
     totalAfterCapitalValue: psd.totalAfterPSD,
     priorPaymentsTotal: appliedMahsup,
     priorPaymentsApplied: appliedMahsup > 0,
@@ -484,7 +487,41 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
       lossAfterEducationExpense: roundMoney(Math.max(0, base - expense)),
     };
   });
-  const claimantLosses = applyClaimantInsurancePayments(rearedClaimants, draft, warnings);
+  // Peşin sermaye değeri: belge hangi hak sahibine bağlandıysa, müteveffa kusuru düşüldükten
+  // sonra o kişinin zararından (evlenme ihtimali ve yetiştirme giderinden sonra, sigortadan önce) düşülür.
+  const psdByClaimant = new Map<string, number>();
+  const visibleIds = new Set(rearedClaimants.map((c) => c.claimantId));
+  let unassignedPsdTotal = 0;
+  for (const doc of draft.capitalValueDocuments ?? []) {
+    const amount = typeof doc.amount === "number" && doc.amount > 0 ? doc.amount : 0;
+    if (amount <= 0) continue;
+    const id = doc.beneficiaryId?.trim() ?? "";
+    if (!id) {
+      unassignedPsdTotal += amount;
+    } else if (visibleIds.has(id)) {
+      psdByClaimant.set(id, (psdByClaimant.get(id) ?? 0) + amount);
+    } else {
+      warnings.push("Bir peşin sermaye değeri belgesi hesapta yer almayan bir kişiye bağlı; mahsup edilmedi.");
+    }
+  }
+  const psdMultiplier = 1 - deceasedFaultRate / 100;
+  const psdClaimants = rearedClaimants.map((c) => {
+    const base = c.lossAfterEducationExpense ?? c.lossAfterMarriageProbability ?? 0;
+    const gross = roundMoney(psdByClaimant.get(c.claimantId) ?? 0);
+    if (gross <= 0) return c;
+    const deduction = roundMoney(gross * psdMultiplier);
+    return {
+      ...c,
+      capitalValueAmount: gross,
+      capitalValueDeduction: deduction,
+      lossAfterCapitalValue: roundMoney(Math.max(0, base - deduction)),
+    };
+  });
+  const assignedPsd = {
+    total: roundMoney([...psdByClaimant.values()].reduce((s, v) => s + v, 0)),
+    deductible: roundMoney(psdClaimants.reduce((s, c) => s + (c.capitalValueDeduction ?? 0), 0)),
+  };
+  const claimantLosses = applyClaimantInsurancePayments(psdClaimants, draft, warnings);
   const totalAfterMarriageProbability = roundMoney(
     claimantLosses.reduce((s, c) => s + (c.lossAfterMarriageProbability ?? 0), 0)
   );
@@ -511,6 +548,8 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
     deceasedFaultRate,
     deathExpenseTotal: deathExpenses.total,
     legacyPrior: prior,
+    assignedPsd,
+    unassignedPsdTotal: roundMoney(unassignedPsdTotal),
     warnings,
   });
 

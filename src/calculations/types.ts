@@ -212,7 +212,19 @@ export interface CaregiverExpenseRow {
   id: string;
   startDate: string;
   endDate: string;
+  /** Aylık bakıcı ücreti (wageMode="custom" iken) */
   amount: number;
+  /** Süre türü: gün, ay (30 gün) veya ömür boyu. Eski kayıtlarda yoktur. */
+  durationType?: "DAY" | "MONTH" | "LIFETIME";
+  /** Gün ya da ay sayısı (ay için 4,5 gibi küsuratlı olabilir) */
+  durationValue?: number | null;
+  /** Ücret: net asgari ücret (otomatik) veya elle yazılan sabit aylık tutar */
+  wageMode?: "minWage" | "custom";
+  /**
+   * Asgari ücret dönemine göre farklı aylık ücret. periodStart = asgari ücret döneminin
+   * başlangıç tarihi. Boş/0 ise o dönemde net asgari ücret kullanılır.
+   */
+  wageOverrides?: Array<{ periodStart: string; amount: number }>;
 }
 
 export interface ExpenseItem {

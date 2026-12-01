@@ -5,6 +5,7 @@ import type {
 } from "../types.js";
 import { roundMoney } from "../trafficInjury/money.js";
 import { CALCULATION_HASH_VERSION } from "./calculationHashVersion.js";
+import { activeCaregiverRow } from "../trafficInjury/calculateCaregiver.js";
 
 function normalizeDate(iso: string | null | undefined): string | null {
   if (!iso?.trim()) return null;
@@ -62,7 +63,26 @@ function normalizeInsurancePayments(payments: InsurancePaymentRecord[]): Array<{
 
 /** TRAFFIC_INJURY motor girdisi — hash ve erişim için canonical form */
 export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<string, unknown> {
+  // Bakıcı gideri hesaba girer; yalnızca doluysa eklenir (eski kayıtların özeti değişmesin diye).
+  const cg = activeCaregiverRow(draft);
+  const caregiver = cg
+    ? {
+        caregiver: {
+          startDate: normalizeDate(cg.startDate),
+          endDate: normalizeDate(cg.endDate),
+          durationType: cg.durationType ?? null,
+          durationValue: cg.durationValue ?? null,
+          wageMode: cg.wageMode ?? null,
+          amount: normalizeMoney(cg.amount),
+          wageOverrides: (cg.wageOverrides ?? [])
+            .filter((o) => o && o.amount > 0)
+            .map((o) => ({ periodStart: normalizeDate(o.periodStart), amount: normalizeMoney(o.amount) }))
+            .sort((a, b) => String(a.periodStart).localeCompare(String(b.periodStart))),
+        },
+      }
+    : {};
   return {
+    ...caregiver,
     calculationType: draft.calculationType,
     calculationHashVersion: CALCULATION_HASH_VERSION,
     common: {

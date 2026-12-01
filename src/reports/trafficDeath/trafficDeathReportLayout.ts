@@ -203,7 +203,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     { kind: "subheading", text: "10.1 Hak Sahibi Bazlı Zarar Hesabı" },
     table(model.lossCalculation, 1, [1.15, 1, 1, 1, 1.08, 1.08]),
     { kind: "subheading", text: "10.2 Sigorta Mahsupları ve Kalan Zarar" },
-    table(model.lossInsurance, 1, [1.6, 1, 1, 1.1])
+    table(model.lossInsurance, 1, [1.6, 1, 1, 1, 1.1])
   );
 
   if (model.otherItems) {

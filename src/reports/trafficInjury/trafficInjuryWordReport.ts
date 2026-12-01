@@ -187,16 +187,108 @@ function buildConclusionParagraph(draft: TrafficInjuryDraft, result: TrafficInju
     `TRH-2010 yaşam tablosu ve girilen gelir/maluliyet verileri çerçevesinde yapılan aktüerya hesabında; ` +
     `geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityTotal)}, ` +
     `işlemiş dönem sürekli iş göremezlik zararı ${formatMoney(result.processedPermanentTotal)}, ` +
-    `işleyecek dönem sürekli iş göremezlik zararı ${formatMoney(result.futurePermanentTotal)} olmak üzere ` +
+    `işleyecek dönem sürekli iş göremezlik zararı ${formatMoney(result.futurePermanentTotal)}` +
+    (result.caregiver ? `, bakıcı gideri ${formatMoney(result.caregiverTotal)}` : "") +
+    ` olmak üzere ` +
     `toplam zarar ${formatMoney(result.totalDamageBeforeFault)} olarak hesaplanmıştır. ` +
-    `Davacı kusur oranı ${formatPercent(result.injuredFaultRate)} geçici iş göremezlik ve maluliyet zararlarına ayrı ayrı uygulanması sonucunda ` +
+    `Davacı kusur oranı ${formatPercent(result.injuredFaultRate)} geçici iş göremezlik, maluliyet${result.caregiver ? " ve bakıcı gideri" : ""} zararlarına ayrı ayrı uygulanması sonucunda ` +
     `kusur sonrası geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityAfterFault)}, ` +
-    `kusur sonrası maluliyet zararı ${formatMoney(result.permanentAfterFault)} olmak üzere kusur sonrası toplam zarar ${formatMoney(result.totalAfterFault)}, ` +
+    `kusur sonrası maluliyet zararı ${formatMoney(result.permanentAfterFault)}` +
+    (result.caregiver ? `, kusur sonrası bakıcı gideri ${formatMoney(result.caregiverAfterFault)}` : "") +
+    ` olmak üzere kusur sonrası toplam zarar ${formatMoney(result.totalAfterFault)}, ` +
     `toplam ${formatMoney(result.psdTotal)} tutarındaki pasif dönem geliri (PSD) mahsup edilmesi sonucunda ` +
     `PSD sonrası zarar ${formatMoney(result.totalAfterPSD)}; sigorta/garame öncesi nihai tazminat ${formatMoney(result.finalCompensationBeforeInsurance)} olarak tespit edilmiştir. ` +
     insurancePart +
     `Bu rapor, hesap motoru çıktısının özetidir; kullanıcı gerekli gördüğü hallerde metni düzenleyebilir.`
   );
+}
+
+/** 105 gün → "3,5 ay"; 46 gün → "1 ay 16 gün" (1 ay = 30 gün) */
+function formatCaregiverMonths(days: number): string {
+  if (days % 15 === 0) return `${(days / 30).toLocaleString("tr-TR")} ay`;
+  const m = Math.floor(days / 30);
+  const d = days % 30;
+  return m > 0 ? `${m} ay ${d} gün` : `${d} gün`;
+}
+
+function caregiverDurationText(result: TrafficInjuryCalculationResult): string {
+  const c = result.caregiver;
+  if (!c) return "—";
+  const v = c.durationValue != null ? c.durationValue.toLocaleString("tr-TR") : "";
+  if (c.durationType === "DAY") return `${v} gün`;
+  if (c.durationType === "MONTH") return `${v} ay (1 ay = 30 gün)`;
+  if (c.durationType === "LIFETIME") return "Ömür boyu (muhtemel ömür sonuna kadar)";
+  return "Girilen tarih aralığı";
+}
+
+function caregiverSection(result: TrafficInjuryCalculationResult): Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> {
+  const c = result.caregiver;
+  if (!c) return [];
+  const byMonth = c.durationType === "MONTH";
+  const blocks: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [
+    heading("9-A. Bakıcı Gideri"),
+    kvTable([
+      ["Bakım süresi", caregiverDurationText(result)],
+      ["Başlangıç (kaza tarihi)", formatDateIso(c.startDate)],
+      ["Bitiş", formatDateIso(c.endDate) + (c.endDateEdited ? " (kullanıcı tarafından değiştirildi)" : "")],
+      [
+        "Bakıcı aylık ücreti",
+        c.wageMode === "custom"
+          ? `${formatMoney(c.customMonthlyWage ?? 0)} (girilen sabit tutar)`
+          : [...c.processedRows, ...c.futureRows].some((r) => r.wageOverridden)
+            ? "Net asgari ücret; (*) işaretli dönemlerde girilen farklı ücret"
+            : "Net asgari ücret (her dönem kendi tutarıyla)",
+      ],
+    ]),
+  ];
+  if (c.processedRows.length > 0) {
+    blocks.push(subheading("Hesap tarihine kadar (işlemiş dönem)"));
+    blocks.push(
+      dataTable(
+        byMonth
+          ? ["Başlangıç", "Bitiş", "Ay", "Aylık ücret", "Dönem tutarı"]
+          : ["Başlangıç", "Bitiş", "Gün", "Aylık ücret", "Günlük ücret", "Dönem tutarı"],
+        c.processedRows.map((r) => [
+          formatDateIso(r.startDate),
+          formatDateIso(r.endDate),
+          byMonth ? formatCaregiverMonths(r.dayCount) : String(r.dayCount),
+          formatMoney(r.monthlyWage) + (r.wageOverridden ? " (*)" : ""),
+          ...(byMonth ? [] : [formatMoney(r.dailyWage)]),
+          formatMoney(r.periodDamage),
+        ]),
+        byMonth
+          ? ["", "", "", "Alt toplam", formatMoney(c.processedTotal)]
+          : ["", "", "", "", "Alt toplam", formatMoney(c.processedTotal)]
+      )
+    );
+  }
+  if (c.futureRows.length > 0) {
+    blocks.push(subheading("Hesap tarihinden sonra (işleyecek dönem, artış ve iskonto)"));
+    blocks.push(
+      dataTable(
+        ["Başlangıç", "Bitiş", byMonth ? "Ay" : "Gün", "KN", "İskonto", byMonth ? "Aylık ücret" : "Günlük ücret", "Artırılmış", "Dönem tutarı"],
+        c.futureRows.map((r) => [
+          formatDateIso(r.startDate),
+          formatDateIso(r.endDate),
+          byMonth ? formatCaregiverMonths(r.dayCount) : String(r.dayCount),
+          formatKn8(r.kn),
+          formatKn8(r.discountFactor),
+          formatMoneyPlain(byMonth ? r.monthlyWage : r.dailyWage) + (r.wageOverridden ? " (*)" : ""),
+          formatMoneyPlain(r.increasedAmount ?? 0),
+          formatMoneyPlain(r.periodDamage),
+        ]),
+        ["", "", "", "", "", "", "Alt toplam", formatMoneyPlain(c.futureTotal)]
+      )
+    );
+  }
+  blocks.push(
+    kvTable([
+      ["Bakıcı gideri toplamı", formatMoney(c.total)],
+      [`Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`, formatMoney(result.caregiverFaultDeduction)],
+      ["Kusur sonrası bakıcı gideri", formatMoney(result.caregiverAfterFault)],
+    ])
+  );
+  return blocks;
 }
 
 function tempTable(result: TrafficInjuryCalculationResult): InstanceType<typeof Table> {
@@ -475,6 +567,8 @@ export function buildTrafficInjuryWordDocument(
     heading("9. İşleyecek Dönem Cetveli"),
     futureTable(result),
 
+    ...caregiverSection(result),
+
     heading("10. Toplam ve İndirimler"),
     kvTable([
       ["Geçici İG toplamı", formatMoney(result.temporaryIncapacityTotal)],
@@ -491,6 +585,13 @@ export function buildTrafficInjuryWordDocument(
         formatMoney(result.permanentFaultDeduction),
       ],
       ["Kusur sonrası maluliyet", formatMoney(result.permanentAfterFault)],
+      ...(result.caregiver
+        ? ([
+            ["Bakıcı gideri toplamı", formatMoney(result.caregiverTotal)],
+            [`Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`, formatMoney(result.caregiverFaultDeduction)],
+            ["Kusur sonrası bakıcı gideri", formatMoney(result.caregiverAfterFault)],
+          ] as Array<[string, string]>)
+        : []),
       ["Kusur sonrası toplam zarar", formatMoney(result.totalAfterFault)],
       ["Toplam PSD", formatMoney(result.psdTotal)],
       ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],

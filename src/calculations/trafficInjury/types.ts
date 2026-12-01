@@ -25,6 +25,41 @@ export interface TrafficInjuryPeriodRow {
   phase?: FuturePeriodPhase;
 }
 
+export interface CaregiverPeriodRow {
+  startDate: string;
+  endDate: string;
+  dayCount: number;
+  /** Ay seçildiyse süre (ay) — hesap aylık ücret × ay */
+  months?: number;
+  monthlyWage: number;
+  dailyWage: number;
+  /** Bu satırda asgari ücret yerine farklı ücret kullanıldı */
+  wageOverridden?: boolean;
+  kn?: number;
+  discountFactor?: number;
+  increasedAmount?: number;
+  discountedAmount?: number;
+  periodDamage: number;
+  kind: "processed" | "future";
+}
+
+export interface CaregiverResult {
+  startDate: string;
+  endDate: string;
+  durationType: "DAY" | "MONTH" | "LIFETIME" | null;
+  durationValue: number | null;
+  durationDays: number | null;
+  wageMode: "minWage" | "custom";
+  customMonthlyWage: number | null;
+  /** Kullanıcı bitiş tarihini programın bulduğu tarihten farklı yazdı */
+  endDateEdited: boolean;
+  processedRows: CaregiverPeriodRow[];
+  futureRows: CaregiverPeriodRow[];
+  processedTotal: number;
+  futureTotal: number;
+  total: number;
+}
+
 export interface ResolvedIncomeInfo {
   incomeMode: IncomeMode;
   monthlyNetAtEvent: number;
@@ -121,6 +156,11 @@ export interface TrafficInjuryCalculationResult {
   permanentTotal: number;
   permanentFaultDeduction: number;
   permanentAfterFault: number;
+  /** Bakıcı gideri (yoksa null) ve ayrı kusur indirimi */
+  caregiver: CaregiverResult | null;
+  caregiverTotal: number;
+  caregiverFaultDeduction: number;
+  caregiverAfterFault: number;
   psdTotal: number;
   psdDeductibleAfterFault: number;
   totalAfterPSD: number;

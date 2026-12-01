@@ -73,6 +73,12 @@ export interface TrafficDeathClaimantLoss {
   updatedZmtsPaymentAmount?: number;
   /** Kasko ana para + ödeme tarihinden hesap tarihine yasal faiz. */
   updatedCascoPaymentAmount?: number;
+  /** Bu hak sahibine bağlanan peşin sermaye değeri (brüt). */
+  capitalValueAmount?: number;
+  /** PSD'nin müteveffa kusuru düşüldükten sonra bu kişinin zararından mahsup edilen kısmı. */
+  capitalValueDeduction?: number;
+  /** PSD mahsubu sonrası kalan zarar (0'ın altına inmez). */
+  lossAfterCapitalValue?: number;
   /** Evlenme sonrası zarardan ZMTS ve Kasko güncel ödemeleri düşüldükten sonra kalan. 0'ın altına inmez. */
   lossAfterInsurancePayments?: number;
   zmtsPaymentDetails?: ClaimantUpdatedPaymentDetail[];

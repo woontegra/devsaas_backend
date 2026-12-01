@@ -324,8 +324,13 @@ function renderBlock(block: ReportBlock, chain: boolean, out: any[]): void {
 }
 
 export async function generateTrafficDeathWordReport(model: TrafficDeathReportModel): Promise<Buffer> {
+  return renderReportBlocksToDocx(buildTrafficDeathReportBlocks(model));
+}
+
+/** Rapor bloklarını Word belgesine çevirir (başka raporlar da aynı tasarımı kullanır). */
+export async function renderReportBlocksToDocx(blocks: ReportBlock[]): Promise<Buffer> {
   const children: any[] = [];
-  for (const block of buildTrafficDeathReportBlocks(model)) renderBlock(block, false, children);
+  for (const block of blocks) renderBlock(block, false, children);
 
   const document = new Document({
     styles: {

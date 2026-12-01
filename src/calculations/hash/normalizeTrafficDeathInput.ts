@@ -86,6 +86,7 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     },
     capitalValueDocuments: (draft.capitalValueDocuments ?? []).map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),
+      ...(d.beneficiaryId?.trim() ? { beneficiaryId: d.beneficiaryId.trim() } : {}),
     })),
     zmtsPayments: normalizePayments(draft.zmtsPayments, true),
     cascoPayments: normalizePayments(draft.cascoPayments, true),

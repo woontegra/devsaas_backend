@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { Router } from "express";
+import { prisma } from "../prisma/index.js";
+import { generateDenklestiriciReport } from "../reports/denklestirici/denklestiriciReport.js";
 import rateLimit from "express-rate-limit";
 import { authMiddleware } from "../middleware/authMiddleware.js";
 import type { AuthRequest } from "../middleware/authMiddleware.js";
@@ -52,5 +55,139 @@ denklestiriciRouter.post("/run", authMiddleware, shortLimit, dailyLimit, (req, r
   } catch (e) {
     console.error("[denklestirici] hesap hatası", e);
     res.status(500).json({ error: "Hesap sırasında bir hata oluştu." });
+  }
+});
+
+/**
+ * POST /calculations/denklestirici/report?format=docx|pdf|udf
+ * Gövde: hesap girdileri + { fileNo, parties }. Sonuç sunucuda yeniden hesaplanır.
+ */
+denklestiriciRouter.post("/report", authMiddleware, shortLimit, dailyLimit, async (req, res) => {
+  const format = req.query.format === "pdf" ? "pdf" : req.query.format === "udf" ? "udf" : "docx";
+  const { input, errors } = validateDenklestiriciInput(req.body);
+  if (!input) {
+    res.status(400).json({ errors });
+    return;
+  }
+  const body = (req.body ?? {}) as { fileNo?: unknown; parties?: unknown };
+  const meta = {
+    fileNo: typeof body.fileNo === "string" ? body.fileNo.slice(0, 200) : undefined,
+    parties: typeof body.parties === "string" ? body.parties.slice(0, 300) : undefined,
+  };
+  try {
+    const result = calculateDenklestirici(input);
+    const buf = await generateDenklestiriciReport(result, meta, format);
+    const base = `denklestirici-adalet-${input.caseDate}`;
+    res.setHeader(
+      "Content-Type",
+      format === "pdf"
+        ? "application/pdf"
+        : format === "udf"
+          ? "application/octet-stream"
+          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    res.setHeader("Content-Disposition", `attachment; filename="${base}.${format}"`);
+    res.send(buf);
+  } catch (e) {
+    console.error("[denklestirici] rapor hatası", e);
+    res.status(500).json({ error: "Rapor oluşturulamadı." });
+  }
+});
+
+/* ---------- Kaydetme ----------
+ * Kayıtlı dosyalar tablosunu kullanır (calculationType = "DENKLESTIRICI").
+ * Durum "SAVED" olarak tutulur; trafik hesaplarının "tamamlanan hesap" sayımlarını
+ * (deneme hakkı, fiyat anketi, istatistik) etkilemez.
+ */
+const DK_TYPE = "DENKLESTIRICI";
+
+function readSaveBody(body: unknown): { displayName: string; draft: unknown; result: unknown } | null {
+  const b = (body ?? {}) as { displayName?: unknown; draft?: unknown; result?: unknown };
+  const displayName = typeof b.displayName === "string" ? b.displayName.trim().slice(0, 200) : "";
+  if (!displayName || !b.draft || typeof b.draft !== "object") return null;
+  return { displayName, draft: b.draft, result: b.result ?? null };
+}
+
+function caseDateOf(draft: unknown): string | null {
+  const d = (draft as { caseDate?: unknown })?.caseDate;
+  return typeof d === "string" && d ? d : null;
+}
+
+function firstPaymentDateOf(draft: unknown): string | null {
+  const ps = (draft as { payments?: { date?: unknown }[] })?.payments;
+  if (!Array.isArray(ps)) return null;
+  const dates = ps.map((p) => (typeof p?.date === "string" ? p.date : "")).filter(Boolean).sort();
+  return dates[0] ?? null;
+}
+
+/** POST /calculations/denklestirici/saved — yeni dosya */
+denklestiriciRouter.post("/saved", authMiddleware, async (req, res) => {
+  const userId = (req as AuthRequest).user?.userId;
+  if (!userId) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const body = readSaveBody(req.body);
+  if (!body) {
+    res.status(400).json({ message: "Dosya adı ve hesap bilgileri zorunludur." });
+    return;
+  }
+  try {
+    const row = await prisma.savedCalculation.create({
+      data: {
+        userId,
+        calculationType: DK_TYPE,
+        title: body.displayName,
+        displayName: body.displayName,
+        eventDate: firstPaymentDateOf(body.draft),
+        calculationDate: caseDateOf(body.draft),
+        inputHash: createHash("sha256").update(JSON.stringify(body.draft), "utf8").digest("hex"),
+        calculationHashVersion: 0,
+        inputSnapshotJson: body.draft as object,
+        resultSnapshotJson: body.result ? (body.result as object) : undefined,
+        status: "SAVED",
+      },
+    });
+    res.status(201).json({ item: { id: row.id, displayName: row.displayName, updatedAt: row.updatedAt } });
+  } catch (e) {
+    console.error("[denklestirici] kayıt hatası", e);
+    res.status(500).json({ message: "Kayıt işlemi başarısız." });
+  }
+});
+
+/** PUT /calculations/denklestirici/saved/:id — mevcut dosyayı güncelle */
+denklestiriciRouter.put("/saved/:id", authMiddleware, async (req, res) => {
+  const userId = (req as AuthRequest).user?.userId;
+  if (!userId) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const body = readSaveBody(req.body);
+  if (!body) {
+    res.status(400).json({ message: "Dosya adı ve hesap bilgileri zorunludur." });
+    return;
+  }
+  try {
+    const existing = await prisma.savedCalculation.findFirst({ where: { id: req.params.id, userId, calculationType: DK_TYPE } });
+    if (!existing) {
+      res.status(404).json({ message: "Kayıtlı dosya bulunamadı." });
+      return;
+    }
+    const row = await prisma.savedCalculation.update({
+      where: { id: existing.id },
+      data: {
+        title: body.displayName,
+        displayName: body.displayName,
+        eventDate: firstPaymentDateOf(body.draft),
+        calculationDate: caseDateOf(body.draft),
+        inputHash: createHash("sha256").update(JSON.stringify(body.draft), "utf8").digest("hex"),
+        inputSnapshotJson: body.draft as object,
+        resultSnapshotJson: body.result ? (body.result as object) : undefined,
+      },
+    });
+    res.json({ item: { id: row.id, displayName: row.displayName, updatedAt: row.updatedAt } });
+  } catch (e) {
+    console.error("[denklestirici] güncelleme hatası", e);
+    res.status(500).json({ message: "Kayıt işlemi başarısız." });
   }
 });

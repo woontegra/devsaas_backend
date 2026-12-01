@@ -375,12 +375,33 @@ function validateCaregivers(errors: ValidationIssue[], rows: CaregiverExpenseRow
     const prefix = `caregiverExpenses[${i}]`;
     const hasDates = !isBlankString(row.startDate) || !isBlankString(row.endDate);
     const hasAmount = (row.amount ?? 0) !== 0;
-    if (!hasDates && !hasAmount) return;
+    if (!row.durationType && !hasDates && !hasAmount) return;
 
-    if (hasDates) {
+    if (row.durationType === "DAY" || row.durationType === "MONTH") {
+      const v = row.durationValue;
+      if (v == null || !Number.isFinite(v) || v <= 0) {
+        pushError(
+          errors,
+          `${prefix}.durationValue`,
+          "REQUIRED",
+          row.durationType === "DAY" ? "Bakıcı süresi (gün) girilmelidir." : "Bakıcı süresi (ay) girilmelidir."
+        );
+      }
+    }
+    // Süre seçiliyse tarihler boş kalabilir: başlangıç kaza tarihi, bitiş program tarafından bulunur.
+    if (!row.durationType || (!isBlankString(row.startDate) && !isBlankString(row.endDate))) {
       validateDateRangePair(errors, row as TemporaryIncapacityPeriod, "caregiverExpenses", i);
+    } else {
+      validateOptionalIsoDate(errors, row.startDate, `${prefix}.startDate`, "Başlangıç tarihi");
+      validateOptionalIsoDate(errors, row.endDate, `${prefix}.endDate`, "Bitiş tarihi");
     }
     validateNonNegativeNumberField(errors, row.amount, `${prefix}.amount`, "Bakıcı ücreti");
+    (row.wageOverrides ?? []).forEach((o, k) => {
+      validateNonNegativeNumberField(errors, o?.amount, `${prefix}.wageOverrides[${k}].amount`, "Farklı ücret");
+    });
+    if (row.wageMode === "custom" && !((row.amount ?? 0) > 0)) {
+      pushError(errors, `${prefix}.amount`, "REQUIRED", "Bakıcının aylık ücreti girilmelidir.");
+    }
   });
 }
 

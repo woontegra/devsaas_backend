@@ -363,6 +363,16 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
   validateNonNegativeAmounts(errors, draft.priorPayments ?? [], "priorPayments");
   validateCapitalValueDocuments(errors, draft.sosyalYardimOdenekleri, "sosyalYardimOdenekleri");
   validateCapitalValueDocuments(errors, draft.capitalValueDocuments);
+  (draft.capitalValueDocuments ?? []).forEach((d, i) => {
+    if ((d.amount ?? 0) > 0 && !d.beneficiaryId?.trim() && (draft.beneficiaries ?? []).length > 0) {
+      pushWarning(
+        warnings,
+        `capitalValueDocuments[${i}].beneficiaryId`,
+        "PSD_BENEFICIARY_MISSING",
+        "Peşin sermaye değerinin bağlandığı hak sahibi seçilmemiş; seçilmezse toplam zarardan düşülür."
+      );
+    }
+  });
   validateInsurancePayments(
     errors,
     warnings,
