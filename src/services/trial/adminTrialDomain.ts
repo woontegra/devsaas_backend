@@ -17,7 +17,8 @@ export function resolveTrialEndReason(params: {
   if (!params.isTrial) return null;
   const now = params.now ?? new Date();
   const timeOk = params.expiresAt != null && params.expiresAt.getTime() > now.getTime();
-  const creditsOk = params.creditBalance > 0;
+  // Demo kredi sınırı kaldırıldı: yalnızca süre belirleyici.
+  const creditsOk = true;
   if (timeOk && creditsOk) return "ACTIVE";
   if (!timeOk && !creditsOk) return "EXPIRED_AND_CREDITS_EXHAUSTED";
   if (!timeOk) return "EXPIRED";

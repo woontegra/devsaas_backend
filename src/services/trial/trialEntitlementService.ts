@@ -83,9 +83,9 @@ export async function getTrialEntitlement(userId: string): Promise<TrialEntitlem
 
   let blockReason: TrialBlockReason = null;
   let active = false;
+  // Demo: 7 gün boyunca sınırsız hesap — kredi sınırı kaldırıldı, yalnızca süre bakılır.
   if (isTrial) {
     if (!timeOk) blockReason = "TRIAL_EXPIRED";
-    else if (creditsRemaining <= 0) blockReason = "TRIAL_CREDITS_EXHAUSTED";
     else active = true;
   }
 

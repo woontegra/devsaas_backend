@@ -33,6 +33,9 @@ export type TrialRunPrepareResult = {
  * - Aynı fingerprint daha önce tüketildiyse kredi aramadan izin ver.
  * - Yeni fingerprint için süre/kredi kontrolü yap; tüketim motor başarısından sonra.
  */
+/** Demo kullanıcılar süre içinde sınırsız hesap yapar (kredi kullanılmaz). Krediye dönmek için false yapın. */
+const DEMO_UNLIMITED = true;
+
 export async function prepareTrialCreditForRun(params: {
   userId: string;
   calculationId: string;
@@ -43,6 +46,20 @@ export async function prepareTrialCreditForRun(params: {
   if (!ent.isTrial) {
     return {
       isTrial: false,
+      calculationId: params.calculationId,
+      inputFingerprint: "",
+      alreadyConsumed: false,
+      mustConsumeOnSuccess: false,
+    };
+  }
+
+  // Demo: süre içinde sınırsız hesap — kredi düşülmez.
+  if (ent.blockReason === "TRIAL_EXPIRED") {
+    throw new TrialEntitlementError("Deneme süreniz sona erdi.", 403, "TRIAL_EXPIRED");
+  }
+  if (DEMO_UNLIMITED) {
+    return {
+      isTrial: true,
       calculationId: params.calculationId,
       inputFingerprint: "",
       alreadyConsumed: false,
@@ -73,9 +90,6 @@ export async function prepareTrialCreditForRun(params: {
     };
   }
 
-  if (ent.blockReason === "TRIAL_EXPIRED") {
-    throw new TrialEntitlementError("Deneme süreniz sona erdi.", 403, "TRIAL_EXPIRED");
-  }
   if (ent.blockReason === "TRIAL_CREDITS_EXHAUSTED" || ent.creditsRemaining <= 0) {
     throw new TrialEntitlementError(
       "Demo hesaplama krediniz tükendi.",
