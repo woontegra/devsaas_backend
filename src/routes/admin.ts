@@ -10,6 +10,7 @@ import {
   createAdminUser,
   patchAdminUser,
   deactivateAdminUser,
+  deleteAdminUserPermanently,
   patchAdminSubscription,
 } from "../services/admin/adminUserService.js";
 import {
@@ -34,6 +35,7 @@ import {
   setSalesSetting,
 } from "../services/settings/appSettingsService.js";
 import { writeAdminAudit } from "../services/admin/adminAuditService.js";
+import { YearlyDataError, getBuiltInTables, getYearlyData, saveYearlyData } from "../services/settings/yearlyDataService.js";
 import { SalesMediaError, saveSalesMedia } from "../services/settings/salesMediaService.js";
 import type { SalesPageContent } from "../services/settings/salesPageContent.js";
 import {
@@ -200,6 +202,22 @@ adminRouter.post("/users/:id/deactivate", async (req, res) => {
   try {
     const item = await deactivateAdminUser(adminUserId, req.params.id, authReq.user?.sid);
     res.json({ item });
+  } catch (err) {
+    handleAdminError(res, err);
+  }
+});
+
+/** DELETE /admin/users/:id — kullanıcıyı kalıcı olarak siler */
+adminRouter.delete("/users/:id", async (req, res) => {
+  const authReq = req as AuthRequest;
+  const adminUserId = authReq.user?.userId;
+  if (!adminUserId) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  try {
+    await deleteAdminUserPermanently(adminUserId, req.params.id, authReq.user?.sid);
+    res.json({ ok: true });
   } catch (err) {
     handleAdminError(res, err);
   }
@@ -475,6 +493,39 @@ adminRouter.get("/pricing-survey", async (_req, res) => {
     const data = await getAdminPricingSurveySummary();
     res.json(data);
   } catch (err) {
+    handleAdminError(res, err);
+  }
+});
+
+/* ---------- Yıllık veriler (asgari ücret, yasal faiz, ZMTS limiti) ---------- */
+
+adminRouter.get("/yearly-data", (_req, res) => {
+  res.json({ data: getYearlyData(), builtIn: getBuiltInTables() });
+});
+
+adminRouter.put("/yearly-data", async (req, res) => {
+  const authReq = req as AuthRequest;
+  const adminUserId = authReq.user?.userId;
+  if (!adminUserId) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  try {
+    const data = await saveYearlyData(req.body);
+    await writeAdminAudit({
+      adminUserId,
+      action: "YEARLY_DATA_UPDATED",
+      targetType: "APP_SETTING",
+      targetId: "yearlyData",
+      sessionId: authReq.user?.sid,
+      metadata: data,
+    });
+    res.json({ data, builtIn: getBuiltInTables() });
+  } catch (err) {
+    if (err instanceof YearlyDataError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
     handleAdminError(res, err);
   }
 });

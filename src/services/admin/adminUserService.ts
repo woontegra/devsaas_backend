@@ -12,6 +12,8 @@ import { AdminServiceError } from "./adminErrors.js";
 import { assertCanDemoteOrDeactivateAdmin } from "./adminLockoutGuard.js";
 import { getAdminUserActivityBundle } from "./adminDashboardService.js";
 import { normalizeAdminPlanInput } from "../subscriptionPlans.js";
+import { normalizeEmail } from "../trial/phoneNormalize.js";
+import { invalidateAccountState } from "../../middleware/authMiddleware.js";
 
 const MIN_PASSWORD = 8;
 
@@ -412,7 +414,10 @@ export async function patchAdminUser(
     }
   }
   if (input.role !== undefined) data.role = input.role;
-  if (input.status !== undefined) data.status = input.status;
+  if (input.status !== undefined) {
+    data.status = input.status;
+    invalidateAccountState(targetId);
+  }
   if (input.adminNote !== undefined) data.adminNote = input.adminNote?.trim() || null;
   if (input.creditBalance !== undefined) {
     const bal = Math.floor(Number(input.creditBalance));
@@ -498,6 +503,7 @@ export async function deactivateAdminUser(
     where: { id: targetId },
     data: { status: "PASSIVE" },
   });
+  invalidateAccountState(targetId);
   trackEventAsync({
     type: AnalyticsEventType.USER_UPDATED,
     userId: targetId,
@@ -513,6 +519,44 @@ export async function deactivateAdminUser(
     metadata: { beforeStatus: existing.status },
   });
   return getAdminUserDetail(targetId);
+}
+
+/**
+ * Kullanıcıyı veri tabanından kalıcı olarak siler (geri alınamaz).
+ * Bağlı kayıtlar (dosyalar, oturumlar, destek talepleri, abonelikler…) veri tabanı kuralıyla birlikte silinir;
+ * kullanım istatistiklerindeki satırlar isimsiz kalır. Demo kimlik kaydı (e-posta/telefon) da silinir.
+ * Kendi hesabınız ve yönetici hesapları silinemez.
+ */
+export async function deleteAdminUserPermanently(adminUserId: string, targetId: string, sessionId?: string | null) {
+  if (adminUserId === targetId) {
+    throw new AdminServiceError("Kendi hesabınızı silemezsiniz.", 400, "CANNOT_DELETE_SELF");
+  }
+  const existing = await prisma.user.findUnique({
+    where: { id: targetId },
+    select: { id: true, email: true, name: true, role: true },
+  });
+  if (!existing) {
+    throw new AdminServiceError("Kullanıcı bulunamadı.", 404, "NOT_FOUND");
+  }
+  if (existing.role === "ADMIN") {
+    throw new AdminServiceError("Yönetici hesapları silinemez. Önce yöneticiliğini kaldırın.", 400, "CANNOT_DELETE_ADMIN");
+  }
+
+  const email = existing.email ? normalizeEmail(existing.email) : null;
+  await prisma.$transaction([
+    prisma.demoIdentity.deleteMany({ where: { OR: [{ userId: targetId }, ...(email ? [{ emailNormalized: email }] : [])] } }),
+    prisma.user.delete({ where: { id: targetId } }),
+  ]);
+  invalidateAccountState(targetId);
+
+  await writeAdminAudit({
+    adminUserId,
+    action: "USER_DELETED",
+    targetType: "USER",
+    targetId,
+    sessionId,
+    metadata: { email: existing.email, name: existing.name },
+  });
 }
 
 export type PatchSubscriptionInput = {

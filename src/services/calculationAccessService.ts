@@ -47,6 +47,19 @@ const PAYMENT_BLOCKED_CODES: AccessCode[] = [
   "PAYMENT_FAILED",
 ];
 
+export const SUBSCRIPTION_REQUIRED_MESSAGE =
+  "Aboneliğiniz bulunmuyor ya da süresi dolmuş. Hesap yapmaya devam etmek için aboneliğinizi yenileyin.";
+
+/**
+ * Hesap/rapor için genel erişim kontrolü (Denkleştirici gibi taslak gerektirmeyen hesaplar için).
+ * Canlıda yönetici ya da geçerli aboneliği (deneme dahil) olan kullanıcıya izin verir.
+ */
+export async function hasActiveCalculationAccess(userId: string, email?: string | null): Promise<boolean> {
+  if (process.env.NODE_ENV !== "production") return true;
+  const profile = await getUserAccessProfile(userId, email ?? null);
+  return profile.isAdmin || profile.subscriptionActive;
+}
+
 export function isPaymentBlockedAccess(code: AccessCode): boolean {
   return PAYMENT_BLOCKED_CODES.includes(code);
 }
@@ -93,7 +106,17 @@ export class CalculationAccessService {
       };
     }
 
-    /* RUN / REPORT — geliştirme ortamında açık; ileride ödeme/abonelik buraya eklenir */
+    /* RUN / REPORT — canlıda yalnızca yönetici ya da geçerli aboneliği (deneme dahil) olan kullanıcı */
+    if (process.env.NODE_ENV === "production" && !profile.isAdmin && !profile.subscriptionActive) {
+      return {
+        allowed: false,
+        code: "SUBSCRIPTION_EXPIRED",
+        message: SUBSCRIPTION_REQUIRED_MESSAGE,
+        inputHash,
+        calculationHashVersion: CALCULATION_HASH_VERSION,
+        action: params.action,
+      };
+    }
     const runCode: AccessCode = profile.isAdmin
       ? "ACCESS_GRANTED_ADMIN"
       : profile.isDevelopmentAccess

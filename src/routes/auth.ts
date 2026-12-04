@@ -12,6 +12,12 @@ import { trackEventAsync } from "../services/analytics/trackEvent.js";
 export const authRouter = Router();
 
 authRouter.post("/register", async (req, res) => {
+  // Herkese açık kayıt kapalı: hesapları yönetici açar, deneme için demo talebi kullanılır.
+  // (Eskiden bu uçtan kayıt olan herkes 1 yıllık abonelik alıyordu.)
+  if (process.env.ENABLE_PUBLIC_REGISTER !== "true") {
+    res.status(403).json({ error: "Kayıt kapalı.", code: "REGISTER_DISABLED", message: "Yeni hesap açmak için demo talebi oluşturun ya da bizimle iletişime geçin." });
+    return;
+  }
   try {
     const { email, password, name } = req.body as {
       email?: string;

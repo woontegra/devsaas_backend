@@ -18,6 +18,8 @@ import { supportRouter } from "./routes/support.js";
 import { resolveJwtSecret } from "./middleware/authMiddleware.js";
 import { authRateLimit } from "./middleware/authRateLimit.js";
 import { internalLicenseRouter } from "./routes/internalLicense.js";
+import { yearlyDataRouter } from "./routes/yearlyData.js";
+import { loadYearlyData } from "./services/settings/yearlyDataService.js";
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
 
@@ -98,6 +100,7 @@ app.get("/sales-media/:id", async (req, res) => {
 app.use("/internal/license", internalLicenseRouter);
 app.use("/auth", authRouter);
 app.use("/admin", adminRouter);
+app.use("/yearly-data", yearlyDataRouter);
 app.use("/pricing-survey", pricingSurveyRouter);
 app.use("/analytics", clientAnalyticsRouter);
 app.use("/notifications", notificationsRouter);
@@ -130,6 +133,9 @@ app.use(
     res.status(500).json({ error: "Internal server error" });
   }
 );
+
+// Panelden girilen yıllık verileri (asgari ücret, yasal faiz) hesap tablolarına işle.
+void loadYearlyData();
 
 const PORT = Number(process.env.PORT) || 3000;
 app.listen(PORT, () => {

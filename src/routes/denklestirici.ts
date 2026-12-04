@@ -5,6 +5,7 @@ import { generateDenklestiriciReport } from "../reports/denklestirici/denklestir
 import rateLimit from "express-rate-limit";
 import { authMiddleware } from "../middleware/authMiddleware.js";
 import type { AuthRequest } from "../middleware/authMiddleware.js";
+import { SUBSCRIPTION_REQUIRED_MESSAGE, hasActiveCalculationAccess } from "../services/calculationAccessService.js";
 import {
   calculateDenklestirici,
   convertPayment,
@@ -17,6 +18,20 @@ import {
  * Toplu veri çekmeyi zorlaştırmak için kullanıcı başına istek sınırı vardır.
  */
 export const denklestiriciRouter = Router();
+
+/** Canlıda yalnızca yönetici ya da geçerli aboneliği (deneme dahil) olan kullanıcı kullanabilir. */
+async function requireActiveAccess(req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) {
+  const auth = req as AuthRequest;
+  try {
+    if (auth.user && (await hasActiveCalculationAccess(auth.user.userId, auth.user.email))) {
+      next();
+      return;
+    }
+    res.status(402).json({ code: "SUBSCRIPTION_EXPIRED", message: SUBSCRIPTION_REQUIRED_MESSAGE, error: SUBSCRIPTION_REQUIRED_MESSAGE });
+  } catch {
+    res.status(503).json({ error: "Erişim doğrulanamadı. Lütfen tekrar deneyin." });
+  }
+}
 
 const userKey = (req: import("express").Request) => {
   const id = (req as AuthRequest).user?.userId;
@@ -57,7 +72,7 @@ const convertLimit = rateLimit({
  * POST /calculations/denklestirici/convert
  * Gövde: { date, amount, unit, goldKarat? } — 1. sayfada tek ödemenin TL çevirisini gösterir.
  */
-denklestiriciRouter.post("/convert", authMiddleware, convertLimit, (req, res) => {
+denklestiriciRouter.post("/convert", authMiddleware, requireActiveAccess, convertLimit, (req, res) => {
   const b = (req.body ?? {}) as { date?: unknown; amount?: unknown; unit?: unknown; goldKarat?: unknown };
   const date = typeof b.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : "";
   const amount = typeof b.amount === "number" && Number.isFinite(b.amount) && b.amount > 0 ? b.amount : 0;
@@ -81,7 +96,7 @@ denklestiriciRouter.post("/convert", authMiddleware, convertLimit, (req, res) =>
 });
 
 /** POST /calculations/denklestirici/run */
-denklestiriciRouter.post("/run", authMiddleware, shortLimit, dailyLimit, (req, res) => {
+denklestiriciRouter.post("/run", authMiddleware, requireActiveAccess, shortLimit, dailyLimit, (req, res) => {
   const { input, errors } = validateDenklestiriciInput(req.body);
   if (!input) {
     res.status(400).json({ errors });
@@ -100,7 +115,7 @@ denklestiriciRouter.post("/run", authMiddleware, shortLimit, dailyLimit, (req, r
  * POST /calculations/denklestirici/report?format=docx|pdf|udf
  * Gövde: hesap girdileri + { fileNo, parties }. Sonuç sunucuda yeniden hesaplanır.
  */
-denklestiriciRouter.post("/report", authMiddleware, shortLimit, dailyLimit, async (req, res) => {
+denklestiriciRouter.post("/report", authMiddleware, requireActiveAccess, shortLimit, dailyLimit, async (req, res) => {
   const format = req.query.format === "pdf" ? "pdf" : req.query.format === "udf" ? "udf" : "docx";
   const { input, errors } = validateDenklestiriciInput(req.body);
   if (!input) {
@@ -159,7 +174,7 @@ function firstPaymentDateOf(draft: unknown): string | null {
 }
 
 /** POST /calculations/denklestirici/saved — yeni dosya */
-denklestiriciRouter.post("/saved", authMiddleware, async (req, res) => {
+denklestiriciRouter.post("/saved", authMiddleware, requireActiveAccess, async (req, res) => {
   const userId = (req as AuthRequest).user?.userId;
   if (!userId) {
     res.status(401).json({ error: "Unauthorized" });
@@ -194,7 +209,7 @@ denklestiriciRouter.post("/saved", authMiddleware, async (req, res) => {
 });
 
 /** PUT /calculations/denklestirici/saved/:id — mevcut dosyayı güncelle */
-denklestiriciRouter.put("/saved/:id", authMiddleware, async (req, res) => {
+denklestiriciRouter.put("/saved/:id", authMiddleware, requireActiveAccess, async (req, res) => {
   const userId = (req as AuthRequest).user?.userId;
   if (!userId) {
     res.status(401).json({ error: "Unauthorized" });

@@ -216,7 +216,7 @@ function dailyValue(field: keyof typeof DAILY_FIELD, date: string): { value: num
 }
 
 // ---- Aylık veri (TÜFE, Yİ-ÜFE, 1995 öncesi gram altın) ----
-const MONTHLY = new Map(DK_MONTHLY.map((r) => [r[0], r]));
+let MONTHLY = new Map(DK_MONTHLY.map((r) => [r[0], r]));
 const MONTHLY_FIELD = { GOLD: 3, CPI: 4, PPI: 5 } as const;
 
 function monthlyValue(field: keyof typeof MONTHLY_FIELD, ym: string): number | null {
@@ -262,6 +262,13 @@ function seriesRows(series: CivilServantSeries): CivilServantRow[] {
   );
 }
 const SERIES_CACHE: Record<CivilServantSeries, CivilServantRow[]> = { A: seriesRows("A"), B: seriesRows("B") };
+
+/** Veri tabloları yönetim panelinden güncellenince ara bellekleri yeniden kurar. */
+export function refreshDenklestiriciCaches(): void {
+  MONTHLY = new Map(DK_MONTHLY.map((r) => [r[0], r]));
+  SERIES_CACHE.A = seriesRows("A");
+  SERIES_CACHE.B = seriesRows("B");
+}
 
 /**
  * Ödeme tarihinin bulunduğu altı aylık dönemdeki (Ocak–Haziran / Temmuz–Aralık) rakamı bulur.
