@@ -25,7 +25,7 @@ actuarialRouter.post(
       res.status(410).json({
         code: "LEGACY_CALCULATION_DISABLED",
         error: "Legacy calculation disabled",
-        message: "Bu endpoint varsayılan olarak kapalıdır. ENABLE_LEGACY_CALCULATION=true ile açılabilir.",
+        message: "Bu işlem kullanılamıyor.",
       });
       return;
     }

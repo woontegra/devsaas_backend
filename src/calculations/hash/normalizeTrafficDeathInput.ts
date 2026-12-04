@@ -80,11 +80,15 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
       birthDate: normalizeDate(b.birthDate),
       gender: b.gender ?? null,
       claimantStatus: resolveBeneficiaryClaimantStatus(b),
+      ...(b.relation === "child" && b.childEducationLevel ? { childEducationLevel: b.childEducationLevel } : {}),
+      ...(b.relation === "child" && b.supportEndAge != null ? { supportEndAge: b.supportEndAge } : {}),
     })),
     marriageProbabilityDeduction: {
       under18ChildCount: coerceUnder18ChildCount(draft.marriageProbabilityDeduction?.under18ChildCount),
     },
     ...(draft.educationExpenseDeduction?.includeMother === true ? { educationIncludeMother: true } : {}),
+    ...(draft.deceasedFamilyInfo?.probableExtraChild === true ? { probableExtraChild: true } : {}),
+    ...(draft.deceasedFamilyInfo?.widowProbableChildCount === 1 ? { widowProbableChildCount: 1 } : {}),
     capitalValueDocuments: (draft.capitalValueDocuments ?? []).map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),
       ...(d.beneficiaryId?.trim() ? { beneficiaryId: d.beneficiaryId.trim() } : {}),

@@ -7,6 +7,7 @@ import { authMiddleware } from "../middleware/authMiddleware.js";
 import type { AuthRequest } from "../middleware/authMiddleware.js";
 import {
   calculateDenklestirici,
+  convertPayment,
   validateDenklestiriciInput,
 } from "../calculations/denklestirici/calculateDenklestirici.js";
 
@@ -40,6 +41,43 @@ const dailyLimit = rateLimit({
   legacyHeaders: false,
   keyGenerator: userKey,
   message: { error: "Günlük hesap sınırına ulaşıldı. Lütfen yarın tekrar deneyin." },
+});
+
+/** Çeviri sınırı: 15 dakikada 150 istek (her istek tek ödemenin tek kurunu döndürür). */
+const convertLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 150,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: userKey,
+  message: { error: "Kısa sürede çok fazla çeviri yapıldı. Lütfen biraz sonra tekrar deneyin." },
+});
+
+/**
+ * POST /calculations/denklestirici/convert
+ * Gövde: { date, amount, unit, goldKarat? } — 1. sayfada tek ödemenin TL çevirisini gösterir.
+ */
+denklestiriciRouter.post("/convert", authMiddleware, convertLimit, (req, res) => {
+  const b = (req.body ?? {}) as { date?: unknown; amount?: unknown; unit?: unknown; goldKarat?: unknown };
+  const date = typeof b.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : "";
+  const amount = typeof b.amount === "number" && Number.isFinite(b.amount) && b.amount > 0 ? b.amount : 0;
+  const unit = b.unit;
+  const karat = b.goldKarat ?? 24;
+  if (!date || !amount || !["USD", "EUR", "DEM", "GOLD"].includes(unit as string) || ![24, 22, 18, 14].includes(karat as number)) {
+    res.status(400).json({ error: "Geçersiz çeviri isteği." });
+    return;
+  }
+  const out = convertPayment({
+    date,
+    amount,
+    unit: unit as "USD" | "EUR" | "DEM" | "GOLD",
+    ...(unit === "GOLD" ? { goldKarat: karat as 24 | 22 | 18 | 14 } : {}),
+  });
+  if (out.error || !out.conversion) {
+    res.json({ error: out.error ?? "Çeviri yapılamadı." });
+    return;
+  }
+  res.json({ text: out.conversion.text, amountTl: out.conversion.amountTl });
 });
 
 /** POST /calculations/denklestirici/run */

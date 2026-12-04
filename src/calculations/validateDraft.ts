@@ -2,8 +2,6 @@ import { CALCULATION_SCHEMA_VERSION, type CalculationValidateResponse } from "./
 import { isObject } from "./validationHelpers.js";
 import { validateTrafficInjuryDraft } from "./validateTrafficInjury.js";
 import { validateTrafficDeathDraft } from "./validateTrafficDeath.js";
-import { validateWorkInjuryDraft } from "./validateWorkInjury.js";
-import { validateWorkDeathDraft } from "./validateWorkDeath.js";
 
 /**
  * Tür bazlı doğrulama dispatcher — aktüeryal hesap / mortalite / parasal sonuç yok.
@@ -26,10 +24,11 @@ export function validateCalculationDraft(input: unknown): CalculationValidateRes
       return validateTrafficInjuryDraft(input);
     case "TRAFFIC_DEATH":
       return validateTrafficDeathDraft(input);
+    // İş kazası sayfaları trafik sayfalarıyla aynı yapıdadır.
     case "WORK_INJURY":
-      return validateWorkInjuryDraft(input);
+      return validateTrafficInjuryDraft(input);
     case "WORK_DEATH":
-      return validateWorkDeathDraft(input);
+      return validateTrafficDeathDraft(input);
     default:
       return {
         valid: false,

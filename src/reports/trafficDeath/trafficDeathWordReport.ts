@@ -104,14 +104,17 @@ function pageFooter() {
   });
 }
 
+/** İsteyen rapor için paragraflar iki yana yaslanır (render süresince geçerli). */
+let justifyParagraphs = false;
+
 function para(
   text: string,
-  opts?: { bold?: boolean; size?: number; after?: number; before?: number; center?: boolean; keepNext?: boolean }
+  opts?: { bold?: boolean; size?: number; after?: number; before?: number; center?: boolean; keepNext?: boolean; justify?: boolean }
 ) {
   return new Paragraph({
     keepNext: opts?.keepNext,
     keepLines: true,
-    alignment: opts?.center ? AlignmentType.CENTER : AlignmentType.LEFT,
+    alignment: opts?.center ? AlignmentType.CENTER : opts?.justify ? AlignmentType.JUSTIFIED : AlignmentType.LEFT,
     spacing: { before: opts?.before ?? 0, after: opts?.after ?? 100 },
     children: [new TextRun({ text, bold: opts?.bold, size: opts?.size ?? SIZE.body, color: TEXT })],
   });
@@ -298,6 +301,7 @@ function renderBlock(block: ReportBlock, chain: boolean, out: any[]): void {
           after: block.formula ? 20 : 100,
           before: 0,
           keepNext: chain,
+          justify: justifyParagraphs,
         })
       );
       return;
@@ -328,14 +332,19 @@ export async function generateTrafficDeathWordReport(model: TrafficDeathReportMo
 }
 
 /** Rapor bloklarını Word belgesine çevirir (başka raporlar da aynı tasarımı kullanır). */
-export async function renderReportBlocksToDocx(blocks: ReportBlock[]): Promise<Buffer> {
+export async function renderReportBlocksToDocx(blocks: ReportBlock[], opts?: { font?: string; justify?: boolean }): Promise<Buffer> {
   const children: any[] = [];
-  for (const block of blocks) renderBlock(block, false, children);
+  justifyParagraphs = opts?.justify ?? false;
+  try {
+    for (const block of blocks) renderBlock(block, false, children);
+  } finally {
+    justifyParagraphs = false;
+  }
 
   const document = new Document({
     styles: {
       default: {
-        document: { run: { font: "Calibri", size: SIZE.body, color: TEXT } },
+        document: { run: { font: opts?.font ?? "Calibri", size: SIZE.body, color: TEXT } },
       },
     },
     sections: [

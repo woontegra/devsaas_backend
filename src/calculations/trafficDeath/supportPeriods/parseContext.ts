@@ -8,7 +8,7 @@ import {
   PROBABLE_CHILD_2_KEY,
   PROBABLE_SPOUSE_KEY,
 } from "./config.js";
-import type { ParsedSupportContext } from "./types.js";
+import type { ParsedSupportContext, ProbableFamilyPlan } from "./types.js";
 import type { PersonLifeProfile } from "./personLifeTypes.js";
 import { resolveTrafficDeathPersonLives } from "./resolvePersonLives.js";
 
@@ -53,6 +53,11 @@ export function resolveRearingEndDate(
     const d = educationEndDate?.trim() ?? "";
     return isValidIsoDateOnly(d) ? d : null;
   }
+  // Mezun / öğrenim görmüyor: girilen öğrenim bitiş tarihi; yoksa (eski kayıt) 18 yaş.
+  if (education === "graduate" || education === "not_in_education") {
+    const d = educationEndDate?.trim() ?? "";
+    if (isValidIsoDateOnly(d)) return d;
+  }
   const age = resolveRearingEndAge(education);
   return age != null ? addYearsToIso(birthDate, age) : null;
 }
@@ -90,6 +95,56 @@ function hasRealSpouseInDraft(draft: TrafficDeathDraft): boolean {
   return draft.beneficiaries.some((b) => b.relation === "spouse");
 }
 
+function realChildCountInDraft(draft: TrafficDeathDraft): number {
+  const family = draft.deceasedFamilyInfo;
+  const familyCount = family?.hasChildren === true ? family.children?.length ?? 0 : 0;
+  const beneficiaryCount = draft.beneficiaries.filter((b) => b.relation === "child").length;
+  return Math.max(familyCount, beneficiaryCount);
+}
+
+/**
+ * Farazi aile kuralları:
+ * - Bekar, çocuksuz: muhtemel eş + 2 farazi çocuk (askerlik/öğrenim akışı).
+ * - Evli, çocuksuz: ölümden 2 yıl sonra 1. farazi çocuk, 2 yıl sonra 2. farazi çocuk.
+ * - Evli, 1 çocuklu (seçimlik): ölümden 2 yıl sonra farazi 2. çocuk.
+ * - Dul, çocuksuz: ölümden 2 yıl sonra yeniden evlenme + 1 veya 2 farazi çocuk (seçim).
+ * - Dul, 1 çocuklu (seçimlik): yeniden evlenme + farazi 2. çocuk.
+ */
+export function resolveProbableFamilyPlan(draft: TrafficDeathDraft): ProbableFamilyPlan | null {
+  const family = draft.deceasedFamilyInfo;
+  const childCount = realChildCountInDraft(draft);
+  const married = hasRealSpouseInDraft(draft) || family?.maritalStatus === "MARRIED";
+  const widowed = !married && family?.maritalStatus === "DIVORCED";
+  const extra = family?.probableExtraChild === true;
+
+  if (married) {
+    if (childCount === 0) {
+      return { mode: "FROM_DEATH", marriage: false, childKeys: [PROBABLE_CHILD_1_KEY, PROBABLE_CHILD_2_KEY] };
+    }
+    if (childCount === 1 && extra) {
+      return { mode: "FROM_DEATH", marriage: false, childKeys: [PROBABLE_CHILD_2_KEY] };
+    }
+    return null;
+  }
+  if (widowed) {
+    if (childCount === 0) {
+      const keys =
+        family?.widowProbableChildCount === 1
+          ? [PROBABLE_CHILD_1_KEY]
+          : [PROBABLE_CHILD_1_KEY, PROBABLE_CHILD_2_KEY];
+      return { mode: "FROM_DEATH", marriage: true, childKeys: keys };
+    }
+    if (childCount === 1 && extra) {
+      return { mode: "FROM_DEATH", marriage: true, childKeys: [PROBABLE_CHILD_2_KEY] };
+    }
+    return null;
+  }
+  if (childCount === 0) {
+    return { mode: "SINGLE_FULL", marriage: true, childKeys: [PROBABLE_CHILD_1_KEY, PROBABLE_CHILD_2_KEY] };
+  }
+  return null;
+}
+
 function findProfile(profiles: PersonLifeProfile[], personId: string): PersonLifeProfile | undefined {
   return profiles.find((p) => p.personId === personId);
 }
@@ -119,7 +174,8 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
 
   const hasRealChildren = hasRealChildrenInDraft(draft);
   const hasRealSpouse = hasRealSpouseInDraft(draft);
-  const generateProbableFamily = !hasRealChildren && !hasRealSpouse;
+  const probableFamily = resolveProbableFamilyPlan(draft);
+  const generateProbableFamily = probableFamily != null;
 
   // Askerliğini yapmış ise hesapta yer almaz. Yapmamış ise dönem programca yerleştirilir.
   let militaryStartDate: string | null = null;
@@ -230,6 +286,7 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
       hasRealChildren,
       hasRealSpouse,
       generateProbableFamily,
+      probableFamily,
       militaryStartDate,
       militaryEndExclusive,
       militaryDurationMonths,
@@ -257,10 +314,15 @@ export function buildFactorRegistry(ctx: ParsedSupportContext): Map<string, { ki
   }
   if (ctx.realMother) map.set(ctx.realMother.key, { kind: "REAL_MOTHER", label: "ANNE" });
   if (ctx.realFather) map.set(ctx.realFather.key, { kind: "REAL_FATHER", label: "BABA" });
-  if (ctx.generateProbableFamily) {
-    map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
-    map.set(PROBABLE_CHILD_1_KEY, { kind: "PROBABLE_CHILD", label: "FARAZİ ÇOCUK 1" });
-    map.set(PROBABLE_CHILD_2_KEY, { kind: "PROBABLE_CHILD", label: "FARAZİ ÇOCUK 2" });
+  const plan = ctx.probableFamily;
+  if (plan) {
+    if (plan.marriage) map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
+    if (plan.childKeys.includes(PROBABLE_CHILD_1_KEY)) {
+      map.set(PROBABLE_CHILD_1_KEY, { kind: "PROBABLE_CHILD", label: "FARAZİ ÇOCUK 1" });
+    }
+    if (plan.childKeys.includes(PROBABLE_CHILD_2_KEY)) {
+      map.set(PROBABLE_CHILD_2_KEY, { kind: "PROBABLE_CHILD", label: "FARAZİ ÇOCUK 2" });
+    }
   }
   return map;
 }

@@ -14,13 +14,35 @@ import { DK_CIVIL_SERVANT, type CivilServantRow } from "../../data/denklestirici
 
 export type CivilServantSeries = "A" | "B";
 export type CurrencyChoice = "USD" | "EUR";
+/** Ödemenin girildiği birim: TL, döviz ya da gram altın */
+export type PaymentUnit = "TL" | "USD" | "EUR" | "DEM" | "GOLD";
+export type GoldKarat = 24 | 22 | 18 | 14;
 
 export interface DenklestiriciPaymentInput {
   id?: string;
   /** YYYY-MM-DD */
   date: string;
-  /** Ödendiği tarihteki para birimiyle (2005 öncesi eski TL) */
+  /** Ödendiği tarihteki para birimiyle (2005 öncesi eski TL); altında gram */
   amount: number;
+  /** Varsayılan TL */
+  unit?: PaymentUnit;
+  /** Yalnızca altın için ayar (varsayılan 24) */
+  goldKarat?: GoldKarat;
+}
+
+/** Döviz / altın ödemenin ödeme tarihindeki TL'ye çevirisi */
+export interface PaymentConversion {
+  unit: PaymentUnit;
+  enteredAmount: number;
+  goldKarat?: GoldKarat;
+  /** Ayar katsayısı (milyem / 1000; 24 ayar = 1) */
+  karatFactor?: number;
+  /** 1 birimin TL karşılığı */
+  rate: number;
+  /** Kurun alındığı tarih (YYYY-MM-DD) ya da ay (YYYY-MM) */
+  rateDate: string;
+  amountTl: number;
+  text: string;
 }
 
 export interface DenklestiriciInput {
@@ -89,8 +111,11 @@ export interface PaymentResult {
   date: string;
   enteredAmount: number;
   isOldLira: boolean;
-  /** Bugünkü TL karşılığı (eski TL / 1.000.000) */
+  /** Bugünkü TL karşılığı (eski TL / 1.000.000; döviz/altın ödeme tarihindeki kurla) */
   amountTl: number;
+  unit?: PaymentUnit;
+  /** Döviz/altın girildiyse TL çevirisi */
+  conversion?: PaymentConversion | null;
   indicators: IndicatorResult[];
   averageRatio: number | null;
   updatedValue: number | null;
@@ -120,6 +145,18 @@ export interface DenklestiriciValidationError {
 const OLD_LIRA_CUTOFF = "2005-01-01";
 const EURO_START = "1999-01-01";
 const DAILY_GOLD_START = "1995-07-27";
+/** 1 Euro = 1,95583 Alman Markı (sabit dönüşüm oranı) */
+const DEM_PER_EUR = 1.95583;
+const PAYMENT_UNITS: PaymentUnit[] = ["TL", "USD", "EUR", "DEM", "GOLD"];
+/** Ayar katsayıları (milyem / 1000). 24 ayar gram altın fiyatı doğrudan kullanılır. */
+const KARAT_FACTOR: Record<GoldKarat, number> = { 24: 1, 22: 0.916, 18: 0.75, 14: 0.585 };
+const UNIT_LABEL: Record<PaymentUnit, string> = {
+  TL: "TL",
+  USD: "ABD Doları",
+  EUR: "Euro",
+  DEM: "Alman Markı",
+  GOLD: "gram altın",
+};
 const MAX_PAYMENTS = 50;
 const MAX_DAILY_LOOKBACK_DAYS = 10;
 const MAX_MONTHLY_LOOKBACK = 3;
@@ -290,6 +327,11 @@ export function validateDenklestiriciInput(raw: unknown): {
       errors.push({ field: `payments.${i}.date`, message: `${i + 1}. ödemenin tarihi dava tarihinden önce olmalıdır.` });
     if (!Number.isFinite(a) || a <= 0)
       errors.push({ field: `payments.${i}.amount`, message: `${i + 1}. ödemenin tutarı sıfırdan büyük olmalıdır.` });
+    const u = p?.unit ?? "TL";
+    if (!PAYMENT_UNITS.includes(u as PaymentUnit))
+      errors.push({ field: `payments.${i}.unit`, message: `${i + 1}. ödemenin para birimi geçersiz.` });
+    if (u === "GOLD" && p?.goldKarat !== undefined && !(p.goldKarat in KARAT_FACTOR))
+      errors.push({ field: `payments.${i}.goldKarat`, message: `${i + 1}. ödemenin altın ayarı geçersiz.` });
   });
 
   if (errors.length > 0) return { input: null, errors };
@@ -298,7 +340,16 @@ export function validateDenklestiriciInput(raw: unknown): {
       caseDate,
       civilServantSeries: series as CivilServantSeries,
       currency: currency as CurrencyChoice,
-      payments: payments.map((p) => ({ id: typeof p.id === "string" ? p.id : undefined, date: p.date, amount: p.amount })),
+      payments: payments.map((p) => {
+        const unit = (p.unit ?? "TL") as PaymentUnit;
+        return {
+          id: typeof p.id === "string" ? p.id : undefined,
+          date: p.date,
+          amount: p.amount,
+          unit,
+          ...(unit === "GOLD" ? { goldKarat: (p.goldKarat ?? 24) as GoldKarat } : {}),
+        };
+      }),
     },
     errors,
   };
@@ -338,15 +389,95 @@ function civilServantStatusNote(row: CivilServantRow): string | undefined {
   return `Kullanılan memur maaşı rakamı "${row.durum}" olarak işaretlidir (${row.kaynak}).`;
 }
 
+function fmtTr(n: number, digits = 2): string {
+  return n.toLocaleString("tr-TR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+function fmtRate(n: number): string {
+  // 2005 öncesi kurlar yeni TL ile çok küçük; okunur basamak göster
+  if (n >= 1) return fmtTr(n, 4);
+  return n.toLocaleString("tr-TR", { maximumSignificantDigits: 6 });
+}
+function fmtRateDate(d: string): string {
+  return d.length === 7 ? `${monthName(d)} ortalaması` : formatTrDate(d);
+}
+
+/** Döviz/altın ödemeyi ödeme tarihindeki TL'ye çevirir. TL ise null. */
+export function convertPayment(p: DenklestiriciPaymentInput): { conversion: PaymentConversion | null; error?: string } {
+  const unit = p.unit ?? "TL";
+  if (unit === "TL") return { conversion: null };
+  let rate: { value: number; date: string } | null = null;
+  let source = "";
+  let karat: GoldKarat | undefined;
+  let factor: number | undefined;
+  if (unit === "USD" || unit === "EUR") {
+    if (unit === "EUR" && p.date < EURO_START)
+      return { conversion: null, error: "Euro 01.01.1999'da kullanılmaya başladığından bu tarih için Euro kuru yoktur." };
+    rate = dailyValue(unit, p.date);
+    source = "TCMB döviz alış kuru";
+  } else if (unit === "DEM") {
+    if (p.date < EURO_START)
+      return { conversion: null, error: "01.01.1999 öncesi için programda Alman Markı kuru bulunmamaktadır." };
+    const eur = dailyValue("EUR", p.date);
+    if (eur) rate = { value: eur.value / DEM_PER_EUR, date: eur.date };
+    source = `TCMB Euro kuru / ${fmtTr(DEM_PER_EUR, 5)}`;
+  } else {
+    karat = p.goldKarat ?? 24;
+    factor = KARAT_FACTOR[karat];
+    if (p.date < DAILY_GOLD_START) {
+      const ym = p.date.slice(0, 7);
+      const mv = monthlyValue("GOLD", ym);
+      rate = mv ? { value: mv, date: ym } : null;
+    } else rate = dailyValue("GOLD", p.date);
+    source = "gram altın fiyatı";
+  }
+  if (!rate) return { conversion: null, error: `Ödeme tarihi için ${UNIT_LABEL[unit]} kuru bulunamadı.` };
+  const amountTl = round(p.amount * (factor ?? 1) * rate.value, 2);
+  const when = fmtRateDate(rate.date);
+  const text =
+    unit === "GOLD"
+      ? `${fmtTr(p.amount)} gram ${karat} ayar altın × ${fmtTr(factor as number, 3)} (ayar katsayısı) × ${rate.value >= 1 ? fmtTr(rate.value) : fmtRate(rate.value)} TL (24 ayar ${source}, ${when}) = ${fmtTr(amountTl)} TL`
+      : `${fmtTr(p.amount)} ${UNIT_LABEL[unit]} × ${fmtRate(rate.value)} TL (${source}, ${when}) = ${fmtTr(amountTl)} TL`;
+  return {
+    conversion: {
+      unit,
+      enteredAmount: p.amount,
+      ...(unit === "GOLD" ? { goldKarat: karat, karatFactor: factor } : {}),
+      rate: rate.value,
+      rateDate: rate.date,
+      amountTl,
+      text,
+    },
+  };
+}
+
 function calculatePayment(
   p: DenklestiriciPaymentInput,
   cv: CaseValues,
   input: DenklestiriciInput
 ): PaymentResult {
-  const isOldLira = p.date < OLD_LIRA_CUTOFF;
-  const amountTl = isOldLira ? p.amount / 1_000_000 : p.amount;
+  const unit = p.unit ?? "TL";
+  const conv = convertPayment(p);
+  const isOldLira = unit === "TL" && p.date < OLD_LIRA_CUTOFF;
+  const amountTl = conv.conversion ? conv.conversion.amountTl : unit === "TL" ? (isOldLira ? p.amount / 1_000_000 : p.amount) : 0;
   const ym = p.date.slice(0, 7);
   const notes: string[] = [];
+  if (conv.error) {
+    return {
+      id: p.id,
+      date: p.date,
+      enteredAmount: p.amount,
+      isOldLira: false,
+      amountTl: 0,
+      unit,
+      conversion: null,
+      indicators: [],
+      averageRatio: null,
+      updatedValue: null,
+      method2: null,
+      ok: false,
+      notes: [conv.error],
+    };
+  }
   const indicators: IndicatorResult[] = [];
 
   const push = (
@@ -445,6 +576,8 @@ function calculatePayment(
       enteredAmount: p.amount,
       isOldLira,
       amountTl: round(amountTl, 2),
+      unit,
+      conversion: conv.conversion,
       indicators,
       averageRatio: null,
       updatedValue: null,
@@ -462,6 +595,8 @@ function calculatePayment(
     enteredAmount: p.amount,
     isOldLira,
     amountTl: round(amountTl, 2),
+    unit,
+    conversion: conv.conversion,
     indicators,
     averageRatio: avg,
     updatedValue: round(amountTl * avg, 2),

@@ -267,9 +267,12 @@ function drawKv(doc: PdfDoc, layout: PdfLayout, rows: Array<[string, string]>): 
   doc.y += TABLE_GAP;
 }
 
-function drawText(doc: PdfDoc, layout: PdfLayout, text: string, font: string, size: number, after: number): void {
+/** İsteyen rapor için paragraflar iki yana yaslanır (render süresince geçerli). */
+let justifyParagraphs = false;
+
+function drawText(doc: PdfDoc, layout: PdfLayout, text: string, font: string, size: number, after: number, justify = false): void {
   doc.font(font).fontSize(size).fillColor(TEXT);
-  doc.text(text, layout.left, doc.y, { width: layout.width, align: "left" });
+  doc.text(text, layout.left, doc.y, { width: layout.width, align: justify ? "justify" : "left" });
   doc.y += after;
   doc.x = layout.left;
 }
@@ -316,7 +319,8 @@ function drawBlocks(doc: PdfDoc, layout: PdfLayout, blocks: ReportBlock[]): void
           block.text,
           block.bold ? "bold" : "body",
           block.formula ? SIZE.formula : SIZE.body,
-          block.formula ? 2 : 6
+          block.formula ? 2 : 6,
+          justifyParagraphs
         );
         return;
       case "kv":
@@ -344,14 +348,18 @@ function drawBlocks(doc: PdfDoc, layout: PdfLayout, blocks: ReportBlock[]): void
 export async function generateTrafficDeathPdfReport(model: TrafficDeathReportModel): Promise<Buffer> {
   return renderReportBlocksToPdf(
     buildTrafficDeathReportBlocks(model),
-    "Trafik Kazası Destekten Yoksun Kalma Tazminatı Hesap Raporu"
+    `${model.titleLines[0]?.startsWith("İŞ") ? "İş Kazası" : "Trafik Kazası"} Destekten Yoksun Kalma Tazminatı Hesap Raporu`
   );
 }
 
 /** Rapor bloklarını PDF'e çevirir (başka raporlar da aynı tasarımı kullanır). */
-export async function renderReportBlocksToPdf(blocks: ReportBlock[], title: string): Promise<Buffer> {
-  const regular = resolveAsset(["fonts", "DejaVuSans.ttf"]);
-  const bold = resolveAsset(["fonts", "DejaVuSans-Bold.ttf"]);
+export async function renderReportBlocksToPdf(
+  blocks: ReportBlock[],
+  title: string,
+  opts?: { regularFont?: string; boldFont?: string; justify?: boolean }
+): Promise<Buffer> {
+  const regular = resolveAsset(["fonts", opts?.regularFont ?? "DejaVuSans.ttf"]);
+  const bold = resolveAsset(["fonts", opts?.boldFont ?? "DejaVuSans-Bold.ttf"]);
   if (!regular || !bold) {
     throw new Error("PDF yazı tipi bulunamadı.");
   }
@@ -374,7 +382,12 @@ export async function renderReportBlocksToPdf(blocks: ReportBlock[], title: stri
     doc.on("error", (err: unknown) => reject(err));
   });
 
-  drawBlocks(doc, new PdfLayout(doc), blocks);
+  justifyParagraphs = opts?.justify ?? false;
+  try {
+    drawBlocks(doc, new PdfLayout(doc), blocks);
+  } finally {
+    justifyParagraphs = false;
+  }
 
   const range = doc.bufferedPageRange();
   for (let index = range.start; index < range.start + range.count; index += 1) {

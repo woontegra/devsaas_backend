@@ -32,7 +32,7 @@ export function validateWorkDeathDraft(input: unknown): CalculationValidateRespo
     };
   }
   if (input.schemaVersion !== CALCULATION_SCHEMA_VERSION) {
-    pushError(errors, "schemaVersion", "UNSUPPORTED_SCHEMA", "schemaVersion 2 olmalıdır.");
+    pushError(errors, "schemaVersion", "UNSUPPORTED_SCHEMA", "Dosya eski bir sürümle oluşturulmuş. Sayfayı yenileyip tekrar deneyin.");
   }
 
   const draft = input as unknown as WorkDeathDraft;

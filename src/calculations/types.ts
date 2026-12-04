@@ -108,7 +108,11 @@ export type DefendantType =
   | "INDIVIDUAL_VEHICLE_OWNER"
   | "CORPORATE_VEHICLE_OWNER"
   | "COMPULSORY_TRAFFIC_INSURER"
-  | "CASCO_INSURER";
+  | "CASCO_INSURER"
+  /** İş kazası dosyalarına özel davalılar */
+  | "EMPLOYER"
+  | "SUBCONTRACTOR"
+  | "WORK_ACCIDENT_INSURER";
 
 export interface PlaintiffInfo {
   firstName: string;
@@ -128,7 +132,10 @@ export interface DefendantParty {
 export type TrafficDeathResponsibleType =
   | "INDIVIDUAL_DRIVER"
   | "INDIVIDUAL_VEHICLE_OWNER"
-  | "CORPORATE_VEHICLE_OWNER";
+  | "CORPORATE_VEHICLE_OWNER"
+  /** İş kazası dosyalarına özel sorumlu taraflar */
+  | "EMPLOYER"
+  | "SUBCONTRACTOR";
 
 export interface TrafficDeathResponsibleParty {
   id: string;
@@ -269,6 +276,10 @@ export interface Beneficiary {
   claimsSupport?: boolean;
   remarried?: boolean;
   remarriageDate?: string | null;
+  /** Çocuk: öğrenim durumu (destek yaş sınırı önerisi için). */
+  childEducationLevel?: DeceasedChildEducationLevel | null;
+  /** Çocuk: destek yaş sınırı. Yoksa öneri: yükseköğrenim 25, erkek 18, kız 22. */
+  supportEndAge?: 18 | 20 | 22 | 25 | null;
   notes?: string;
 }
 
@@ -407,7 +418,8 @@ interface DraftBase {
 }
 
 export interface TrafficInjuryDraft extends DraftBase {
-  calculationType: "TRAFFIC_INJURY";
+  /** İş kazası yaralanma da aynı yapıyı ve aynı hesap motorunu kullanır. */
+  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY";
   parties: TrafficInjuryParties;
   liability: LiabilityBlock;
   disability: DisabilityBlock;
@@ -469,6 +481,13 @@ export interface DeceasedFamilyInfo {
   hasChildren: boolean | null;
   childrenCount: number;
   children: DeceasedChildRecord[];
+  /**
+   * Evli veya dul, tek çocuklu müteveffa: farazi 2. çocuk eklensin mi (Yargıtay 2022 sonrası, seçimlik).
+   * Evli: çocuk ölümden 2 yıl sonra; dul: yeniden evlenme ölümden 2 yıl sonra, çocuk ondan 2 yıl sonra.
+   */
+  probableExtraChild?: boolean;
+  /** Dul, çocuksuz müteveffa: yeniden evlenme + kaç farazi çocuk. Yoksa 2. */
+  widowProbableChildCount?: 1 | 2;
 }
 
 /** Kullanıcı girdisi. Oran ve tutar motor tarafından türetilir. */
@@ -490,7 +509,8 @@ export interface EducationExpenseDeductionState {
 }
 
 export interface TrafficDeathDraft extends DraftBase {
-  calculationType: "TRAFFIC_DEATH";
+  /** İş kazası ölüm de aynı yapıyı ve aynı hesap motorunu kullanır. */
+  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH";
   employmentStatus: DeceasedEmploymentStatus;
   deceased: DeceasedPerson;
   deceasedFamilyInfo?: DeceasedFamilyInfo;
@@ -551,11 +571,23 @@ export interface WorkDeathDraft extends DraftBase {
   priorPayments: PriorPayment[];
 }
 
-export type CalculationDraft =
-  | TrafficInjuryDraft
-  | TrafficDeathDraft
-  | WorkInjuryDraft
-  | WorkDeathDraft;
+/**
+ * WORK_INJURY / WORK_DEATH artık trafik taslaklarıyla aynı yapıdadır.
+ * Eski WorkInjuryDraft / WorkDeathDraft tanımları kullanılmıyor (eski yarım yapı).
+ */
+export type CalculationDraft = TrafficInjuryDraft | TrafficDeathDraft;
+
+export function isInjuryDraft(d: { calculationType?: unknown }): d is TrafficInjuryDraft {
+  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY";
+}
+
+export function isDeathDraft(d: { calculationType?: unknown }): d is TrafficDeathDraft {
+  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH";
+}
+
+export function isWorkCalculationType(t: unknown): boolean {
+  return t === "WORK_INJURY" || t === "WORK_DEATH";
+}
 
 /** Geriye uyumluluk alias */
 export type CalculationDraftInput = CalculationDraft;

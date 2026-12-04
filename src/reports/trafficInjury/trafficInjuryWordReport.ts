@@ -37,6 +37,9 @@ const DEFENDANT_LABELS: Record<DefendantType, string> = {
   CORPORATE_VEHICLE_OWNER: "Tüzel Kişi Araç Sahibi",
   COMPULSORY_TRAFFIC_INSURER: "Zorunlu Trafik Sigortacısı",
   CASCO_INSURER: "Kasko Sigortacısı",
+  EMPLOYER: "İşveren",
+  SUBCONTRACTOR: "Alt İşveren / Taşeron",
+  WORK_ACCIDENT_INSURER: "İş Kazası Sigortası",
 };
 
 const INCOME_MODE_LABELS: Record<IncomeMode, string> = {
@@ -210,7 +213,7 @@ function buildConclusionParagraph(draft: TrafficInjuryDraft, result: TrafficInju
         `olarak bulunmuştur. Geçici iş göremezlik${result.caregiver ? ", bakıcı gideri" : ""}${(result.otherExpenses ?? []).length > 0 ? ", kusur sonrası hastane/yol masrafları" : ""} ve mahsup sonrası maluliyet toplanarak nihai tazminat ${formatMoney(result.finalCompensationAfterInsurance)} olarak tespit edilmiştir. `
       : `Toplam ${formatMoney(result.psdTotal)} tutarındaki PSD mahsup edilmesi sonucunda PSD sonrası zarar ${formatMoney(result.totalAfterPSD)}; sigorta/garame öncesi nihai tazminat ${formatMoney(result.finalCompensationBeforeInsurance)} olarak tespit edilmiştir. ` +
         insurancePart) +
-    `Bu rapor, hesap motoru çıktısının özetidir; kullanıcı gerekli gördüğü hallerde metni düzenleyebilir.`
+    `Bu rapor, program tarafından yapılan hesaplamanın özetidir; kullanıcı gerekli gördüğü hallerde metni düzenleyebilir.`
   );
 }
 
@@ -530,7 +533,11 @@ export function buildTrafficInjuryWordDocument(
       alignment: AlignmentType.CENTER,
       spacing: { after: 400 },
       children: [
-        new TextRun({ text: "Hesap türü: Trafik Kazası Yaralanma", size: 24, color: "444444" }),
+        new TextRun({
+          text: `Hesap türü: ${draft.calculationType === "WORK_INJURY" ? "İş Kazası Yaralanma" : "Trafik Kazası Yaralanma"}`,
+          size: 24,
+          color: "444444",
+        }),
       ],
     }),
 
@@ -735,7 +742,8 @@ export async function generateTrafficInjuryWordReport(
 }
 
 export function trafficInjuryReportFilename(draft: TrafficInjuryDraft): string {
-  const base = draft.common.internalFileName?.trim() || "trafik-yaralanma";
+  const base =
+    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : "trafik-yaralanma");
   const safe = base.replace(/[^\w\u00C0-\u024F.-]+/gu, "-").replace(/-+/g, "-");
   const date = draft.common.calculationDate || new Date().toISOString().slice(0, 10);
   return `aktüerya-${safe}-${date}.docx`;

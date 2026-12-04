@@ -66,6 +66,8 @@ export function calculateCaregiver(
     computedEnd = probableLifeEndDate;
   } else if (durationType === "DAY" || durationType === "MONTH") {
     const days = caregiverDurationDays(row);
+    // Süre girilmemiş ve bitiş de yoksa bakıcı gideri seçimlik bırakılmıştır: hesaba girmez.
+    if (!days && !row.endDate) return null;
     computedEnd = days ? addActuarialDays360(startDate, days) : null;
   }
   const endDate = row.endDate || computedEnd;

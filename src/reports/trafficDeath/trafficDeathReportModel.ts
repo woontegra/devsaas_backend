@@ -76,6 +76,8 @@ const FAULT_TYPE_LABELS: Record<string, string> = {
   INDIVIDUAL_DRIVER: "Gerçek Kişi Şoför",
   INDIVIDUAL_VEHICLE_OWNER: "Gerçek Kişi Araç Sahibi",
   CORPORATE_VEHICLE_OWNER: "Tüzel Kişi Araç Sahibi",
+  EMPLOYER: "İşveren",
+  SUBCONTRACTOR: "Alt İşveren / Taşeron",
 };
 
 export interface ReportGrid {
@@ -342,7 +344,8 @@ export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx"
     .replace(/_+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 60);
-  return `Trafik_Kazasi_Destekten_Yoksun_Kalma_Raporu_${safe || "hesap"}.${ext}`;
+  const prefix = draft.calculationType === "WORK_DEATH" ? "Is_Kazasi" : "Trafik_Kazasi";
+  return `${prefix}_Destekten_Yoksun_Kalma_Raporu_${safe || "hesap"}.${ext}`;
 }
 
 export function buildTrafficDeathReportModel(
@@ -353,11 +356,12 @@ export function buildTrafficDeathReportModel(
   const lives = result.personLives.filter(isPersonLife);
   const deceasedLife = lives.find((life) => life.role === "DECEASED");
   const deceasedName = draft.deceased.fullName?.trim() || "—";
+  const isWork = draft.calculationType === "WORK_DEATH";
   const eventDate = formatDateIso(draft.common.eventDate);
   const calculationDate = formatDateIso(draft.common.calculationDate);
 
   const metaRows: Array<[string, string]> = [
-    ["Hesaplama Türü", "Trafik kazası nedeniyle destekten yoksun kalma"],
+    ["Hesaplama Türü", `${isWork ? "İş kazası" : "Trafik kazası"} nedeniyle destekten yoksun kalma`],
     ["Kaza Tarihi", eventDate],
     ["Hesap Tarihi", calculationDate],
     ["Müteveffa", deceasedName],
@@ -370,7 +374,7 @@ export function buildTrafficDeathReportModel(
   if (caseNumber) metaRows.push(["Dosya No", caseNumber]);
   metaRows.push(["Rapor Tarihi", todayTr(now)]);
 
-  const summary = `${eventDate} tarihinde meydana gelen trafik kazası nedeniyle vefat eden ${deceasedName} yönünden destekten yoksun kalma tazminatı hesabı ${calculationDate} tarihi itibarıyla, ${LIFE_TABLE_LABEL} yaşam tablosu esas alınarak yapılmıştır.`;
+  const summary = `${eventDate} tarihinde meydana gelen ${isWork ? "iş kazası" : "trafik kazası"} nedeniyle vefat eden ${deceasedName} yönünden destekten yoksun kalma tazminatı hesabı ${calculationDate} tarihi itibarıyla, ${LIFE_TABLE_LABEL} yaşam tablosu esas alınarak yapılmıştır.`;
 
   const deceasedRows: Array<[string, string]> = [["Ad Soyad", deceasedName]];
   if (draft.deceased.birthDate) deceasedRows.push(["Doğum Tarihi", formatDateIso(draft.deceased.birthDate)]);
@@ -686,7 +690,7 @@ export function buildTrafficDeathReportModel(
             ? "İşlemiş dönem: tarihsel net asgari ücret / 30 × gün × %5 (anne ve baba ayrı)."
             : null,
           educationExpenseFuture
-            ? `İşleyecek dönem: hesap tarihi net asgari ücreti baz alınarak mevcut %10 artış / %10 iskonto (KN) motoru${educationExpenseResult!.futureBaseNetMinWage != null ? ` (baz ${formatMoney(educationExpenseResult!.futureBaseNetMinWage)})` : ""}.`
+            ? `İşleyecek dönem: hesap tarihi net asgari ücreti baz alınarak %10 artış / %10 iskonto yöntemi${educationExpenseResult!.futureBaseNetMinWage != null ? ` (baz ${formatMoney(educationExpenseResult!.futureBaseNetMinWage)})` : ""}.`
             : null,
           "Yetiştirme gideri, müteveffa kusur indiriminden önce ilgili ebeveynin toplam zararından düşülmüştür.",
         ]
@@ -780,7 +784,7 @@ export function buildTrafficDeathReportModel(
 
   return {
     titleLines: [
-      "TRAFİK KAZASI NEDENİYLE",
+      isWork ? "İŞ KAZASI NEDENİYLE" : "TRAFİK KAZASI NEDENİYLE",
       "DESTEKTEN YOKSUN KALMA TAZMİNATI",
       "HESAP RAPORU",
     ],

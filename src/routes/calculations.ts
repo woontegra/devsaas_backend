@@ -11,6 +11,7 @@ import { calculateTrafficInjury } from "../calculations/trafficInjury/calculateT
 import { calculateTrafficDeath } from "../calculations/trafficDeath/calculateTrafficDeath.js";
 import { calculateTrafficDeathSupportPeriods } from "../calculations/trafficDeath/supportPeriods/calculateSupportPeriods.js";
 import type { CalculationDraft, TrafficDeathDraft, TrafficInjuryDraft } from "../calculations/types.js";
+import { isDeathDraft, isInjuryDraft } from "../calculations/types.js";
 import { buildCalculationReviewSummaryForDraft } from "../calculations/buildReviewSummary.js";
 import {
   generateTrafficInjuryWordReport,
@@ -77,7 +78,7 @@ calculationsRouter.post("/review-summary", authMiddleware, (req, res) => {
   }
 
   const draft = req.body as CalculationDraft;
-  if (draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "TRAFFIC_DEATH") {
+  if (!isInjuryDraft(draft) && !isDeathDraft(draft)) {
     res.status(501).json({
       code: "REVIEW_SUMMARY_NOT_AVAILABLE",
       message: "Giriş özeti bu hesap türü için henüz kullanılamıyor.",
@@ -100,10 +101,10 @@ calculationsRouter.post("/support-periods", authMiddleware, (req, res) => {
   }
 
   const draft = req.body as CalculationDraft;
-  if (draft.calculationType !== "TRAFFIC_DEATH") {
+  if (!isDeathDraft(draft)) {
     res.status(501).json({
       code: "SUPPORT_PERIODS_NOT_AVAILABLE",
-      message: "Pay dönemleri motoru yalnızca TRAFFIC_DEATH için kullanılabilir.",
+      message: "Bu işlem yalnızca trafik kazası ölüm hesabında kullanılabilir.",
     });
     return;
   }
@@ -158,11 +159,11 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
     return;
   }
 
-  if (draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "TRAFFIC_DEATH") {
+  if (!isInjuryDraft(draft) && !isDeathDraft(draft)) {
     // WORK_* motor bağlandığında trial kapısı aynı prepare/finalize yoluna alınacak.
     res.status(501).json({
       code: "CALCULATION_ENGINE_NOT_BOUND",
-      message: "Bu hesap türü için motor henüz bağlanmamıştır.",
+      message: "Bu hesap türü henüz kullanıma açılmamıştır.",
     });
     return;
   }
@@ -240,7 +241,7 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
     }
   }
 
-  if (draft.calculationType === "TRAFFIC_INJURY") {
+  if (isInjuryDraft(draft)) {
     const injuryDraft = draft as TrafficInjuryDraft;
     const result = calculateTrafficInjury(injuryDraft);
     await attachTrialAndRespond(200, {
@@ -252,7 +253,7 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
     return;
   }
 
-  if (draft.calculationType === "TRAFFIC_DEATH") {
+  if (isDeathDraft(draft)) {
     try {
       const deathDraft = draft as TrafficDeathDraft;
       const result = calculateTrafficDeath(deathDraft);
@@ -266,7 +267,7 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
         access: accessPayload,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Ölüm hesap motoru çalıştırılamadı.";
+      const message = err instanceof Error ? err.message : "Hesaplama yapılamadı.";
       res.status(422).json({
         valid: false,
         errors: [{ field: "calculation", message, code: "DEATH_ENGINE" }],
@@ -281,7 +282,7 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
 
   res.status(501).json({
     code: "CALCULATION_ENGINE_NOT_BOUND",
-    message: "Bu hesap türü için motor henüz bağlanmamıştır.",
+    message: "Bu hesap türü henüz kullanıma açılmamıştır.",
   });
 });
 
@@ -314,7 +315,7 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
 
   const format = req.query.format === "pdf" ? "pdf" : "docx";
 
-  if (draft.calculationType === "TRAFFIC_DEATH") {
+  if (isDeathDraft(draft)) {
     try {
       const deathDraft = draft as TrafficDeathDraft;
       const result = calculateTrafficDeath(deathDraft);
@@ -339,7 +340,7 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
         type: AnalyticsEventType.REPORT_CREATED,
         userId,
         sessionId: (req as AuthRequest).user?.sid,
-        props: { calculationType: "TRAFFIC_DEATH", format },
+        props: { calculationType: deathDraft.calculationType, format },
       });
       res.send(buffer);
     } catch (err) {
@@ -349,7 +350,7 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
     return;
   }
 
-  if (draft.calculationType !== "TRAFFIC_INJURY" || format === "pdf") {
+  if (!isInjuryDraft(draft) || format === "pdf") {
     res.status(501).json({
       code: "REPORT_NOT_AVAILABLE",
       message: "Bu hesap türü için istenen rapor biçimi kullanılamaz.",
@@ -372,7 +373,7 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
       type: AnalyticsEventType.REPORT_CREATED,
       userId,
       sessionId: (req as AuthRequest).user?.sid,
-      props: { calculationType: "TRAFFIC_INJURY", format: "docx" },
+      props: { calculationType: injuryDraft.calculationType, format: "docx" },
     });
     res.send(buffer);
   } catch (err) {

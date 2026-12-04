@@ -2,8 +2,6 @@ import type {
   CalculationDraft,
   TrafficDeathDraft,
   TrafficInjuryDraft,
-  WorkDeathDraft,
-  WorkInjuryDraft,
 } from "../calculations/types.js";
 import { validateCalculationDraft } from "../calculations/validateDraft.js";
 import { hashCalculationInput, CALCULATION_HASH_VERSION } from "../calculations/hash/calculationInputHash.js";
@@ -80,45 +78,13 @@ export function extractTrafficDeathMetadata(draft: TrafficDeathDraft, displayNam
   };
 }
 
-function extractWorkInjuryMetadata(draft: WorkInjuryDraft, displayName: string) {
-  const emp = draft.employee as { fullName?: string; firstName?: string; lastName?: string } | undefined;
-  const subject =
-    emp?.fullName?.trim() ||
-    [emp?.firstName, emp?.lastName].filter(Boolean).join(" ").trim() ||
-    null;
-  return {
-    title: displayName.trim(),
-    displayName: displayName.trim(),
-    eventDate: draft.common.eventDate || null,
-    calculationDate: draft.common.calculationDate || null,
-    subjectName: subject,
-  };
-}
-
-function extractWorkDeathMetadata(draft: WorkDeathDraft, displayName: string) {
-  const d = draft.deceasedEmployee as
-    | { fullName?: string; firstName?: string; lastName?: string }
-    | undefined;
-  const subject =
-    d?.fullName?.trim() ||
-    [d?.firstName, d?.lastName].filter(Boolean).join(" ").trim() ||
-    null;
-  return {
-    title: displayName.trim(),
-    displayName: displayName.trim(),
-    eventDate: draft.common.eventDate || null,
-    calculationDate: draft.common.calculationDate || null,
-    subjectName: subject,
-  };
-}
-
 /** Kullanıcı dosya adı ile kalıcı kayıt meta (TRAFFIC + WORK). */
 export function extractNamedFileMetadata(draft: CalculationDraft, displayName: string) {
   const trimmed = displayName.trim();
-  if (draft.calculationType === "TRAFFIC_DEATH") {
+  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH") {
     return extractTrafficDeathMetadata(draft as TrafficDeathDraft, trimmed);
   }
-  if (draft.calculationType === "TRAFFIC_INJURY") {
+  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY") {
     const injury = draft as TrafficInjuryDraft;
     return {
       title: trimmed,
@@ -126,12 +92,6 @@ export function extractNamedFileMetadata(draft: CalculationDraft, displayName: s
       eventDate: injury.common.eventDate || null,
       calculationDate: injury.common.calculationDate || null,
     };
-  }
-  if (draft.calculationType === "WORK_INJURY") {
-    return extractWorkInjuryMetadata(draft as WorkInjuryDraft, trimmed);
-  }
-  if (draft.calculationType === "WORK_DEATH") {
-    return extractWorkDeathMetadata(draft as WorkDeathDraft, trimmed);
   }
   throw new SavedCalculationError(
     "Bu hesap türü için dosya kaydı desteklenmiyor.",
@@ -159,12 +119,12 @@ export function extractSubjectNameFromSnapshot(
 ): string | null {
   if (!snapshot || typeof snapshot !== "object") return null;
   const data = snapshot as Record<string, unknown>;
-  if (calculationType === "TRAFFIC_DEATH") {
+  if (calculationType === "TRAFFIC_DEATH" || calculationType === "WORK_DEATH") {
     const deceased = data.deceased as { fullName?: string } | undefined;
     const name = deceased?.fullName?.trim();
     return name || null;
   }
-  if (calculationType === "TRAFFIC_INJURY") {
+  if (calculationType === "TRAFFIC_INJURY" || calculationType === "WORK_INJURY") {
     const parties = data.parties as
       | { plaintiff?: { firstName?: string; lastName?: string } }
       | undefined;
@@ -172,19 +132,6 @@ export function extractSubjectNameFromSnapshot(
     if (!plaintiff) return null;
     const name = [plaintiff.firstName, plaintiff.lastName].filter(Boolean).join(" ").trim();
     return name || null;
-  }
-  if (calculationType === "WORK_INJURY") {
-    const employee = data.employee as { firstName?: string; lastName?: string } | undefined;
-    if (!employee) return null;
-    return [employee.firstName, employee.lastName].filter(Boolean).join(" ").trim() || null;
-  }
-  if (calculationType === "WORK_DEATH") {
-    const deceased = data.deceasedEmployee as
-      | { firstName?: string; lastName?: string; fullName?: string }
-      | undefined;
-    if (!deceased) return null;
-    const composed = [deceased.firstName, deceased.lastName].filter(Boolean).join(" ").trim();
-    return composed || deceased.fullName?.trim() || null;
   }
   return null;
 }
@@ -268,15 +215,11 @@ function resolveNamedResultSnapshot(
   draft: CalculationDraft,
   clientResult: unknown | null | undefined
 ): unknown | null {
-  if (draft.calculationType === "TRAFFIC_DEATH") {
+  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH") {
     return resolveTrafficDeathResultSnapshot(draft as TrafficDeathDraft, clientResult);
   }
-  if (draft.calculationType === "TRAFFIC_INJURY") {
+  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY") {
     return resolveTrafficInjuryResultSnapshot(draft as TrafficInjuryDraft, clientResult);
-  }
-  // WORK_*: motor bu fazda yeniden çalıştırılmaz; yalnızca client sonucu saklanır
-  if (draft.calculationType === "WORK_INJURY" || draft.calculationType === "WORK_DEATH") {
-    return clientResult !== undefined && clientResult !== null ? clientResult : null;
   }
   return null;
 }

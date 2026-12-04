@@ -228,7 +228,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  if (!isObject(input) || input.calculationType !== "TRAFFIC_DEATH") {
+  if (!isObject(input) || (input.calculationType !== "TRAFFIC_DEATH" && input.calculationType !== "WORK_DEATH")) {
     return {
       valid: false,
       schemaVersion: CALCULATION_SCHEMA_VERSION,
@@ -240,7 +240,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
     };
   }
   if (input.schemaVersion !== CALCULATION_SCHEMA_VERSION) {
-    pushError(errors, "schemaVersion", "UNSUPPORTED_SCHEMA", "schemaVersion 2 olmalıdır.");
+    pushError(errors, "schemaVersion", "UNSUPPORTED_SCHEMA", "Dosya eski bir sürümle oluşturulmuş. Sayfayı yenileyip tekrar deneyin.");
   }
 
   const draft = input as unknown as TrafficDeathDraft;

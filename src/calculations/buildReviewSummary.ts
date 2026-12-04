@@ -27,7 +27,7 @@ export interface ReviewSummaryPsdRow {
 }
 
 export interface TrafficInjuryReviewSummary {
-  calculationType: "TRAFFIC_INJURY";
+  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY";
   plaintiffName: string;
   birthDate: string | null;
   gender: string | null;
@@ -53,7 +53,7 @@ export interface TrafficInjuryReviewSummary {
 }
 
 export interface TrafficDeathReviewSummary {
-  calculationType: "TRAFFIC_DEATH";
+  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH";
   deceasedName: string;
   eventDate: string | null;
   calculationDate: string | null;
@@ -107,7 +107,7 @@ export function buildTrafficInjuryReviewSummary(draft: TrafficInjuryDraft): Traf
         }));
 
   return {
-    calculationType: "TRAFFIC_INJURY",
+    calculationType: draft.calculationType,
     plaintiffName: [p.firstName, p.lastName].filter(Boolean).join(" ").trim() || "—",
     birthDate: p.birthDate?.trim() || null,
     gender: genderLabel(p.gender),
@@ -164,7 +164,7 @@ export function buildTrafficDeathReviewSummary(draft: TrafficDeathDraft): Traffi
   const beneficiaryCounts = countBeneficiariesByClaimantStatus(draft.beneficiaries ?? []);
 
   return {
-    calculationType: "TRAFFIC_DEATH",
+    calculationType: draft.calculationType,
     deceasedName: draft.deceased.fullName?.trim() || "—",
     eventDate,
     calculationDate: draft.common.calculationDate?.trim() || null,
@@ -192,7 +192,7 @@ export function buildCalculationReviewSummary(draft: TrafficInjuryDraft): Calcul
 export function buildCalculationReviewSummaryForDraft(
   draft: CalculationDraft
 ): CalculationReviewSummaryResponse {
-  if (draft.calculationType === "TRAFFIC_INJURY") {
+  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY") {
     try {
       return buildCalculationReviewSummary(draft);
     } catch (err) {
@@ -209,7 +209,7 @@ export function buildCalculationReviewSummaryForDraft(
       throw err;
     }
   }
-  if (draft.calculationType === "TRAFFIC_DEATH") {
+  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH") {
     try {
       const inputHash = hashCalculationInput(draft);
       return {

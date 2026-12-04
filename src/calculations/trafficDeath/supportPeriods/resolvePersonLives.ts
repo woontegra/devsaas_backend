@@ -2,7 +2,8 @@ import type { Beneficiary, TrafficDeathDraft } from "../../types.js";
 import { isValidIsoDateOnly } from "../../validationHelpers.js";
 import { resolvePersonLifeExpectancy } from "../../shared/resolvePersonLifeExpectancy.js";
 import { calendarSpanYmd, compareIso, minIso } from "../../trafficInjury/dateUtils.js";
-import { childSupportExitDate } from "./childSupportDates.js";
+import { resolveRealChildSupportAge } from "./childSupportDates.js";
+import { addYearsToIso } from "../../trafficInjury/dateUtils.js";
 import type { PersonLifeProfile, PersonLifeRole } from "./personLifeTypes.js";
 
 function roleForBeneficiary(b: Beneficiary): PersonLifeRole {
@@ -102,7 +103,10 @@ export function resolveTrafficDeathPersonLives(
     };
 
     if (role === "CHILD") {
-      const supportEnd = childSupportExitDate(b.birthDate, b.gender, false);
+      const supportEnd = addYearsToIso(
+        b.birthDate,
+        resolveRealChildSupportAge(b.gender, b.childEducationLevel, b.supportEndAge)
+      );
       profile.supportEndDate = supportEnd;
       const activeAtAnchor = supportEnd != null && compareIso(supportEnd, anchorDate) > 0;
       profile.supportActiveAtAnchor = activeAtAnchor;

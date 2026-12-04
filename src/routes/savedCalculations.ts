@@ -44,7 +44,7 @@ savedCalculationsRouter.post("/", authMiddleware, async (req, res) => {
   };
 
   if (!body.draft?.calculationType) {
-    res.status(400).json({ code: "INVALID_BODY", message: "draft zorunludur." });
+    res.status(400).json({ code: "INVALID_BODY", message: "Dosya bilgileri eksik gönderildi." });
     return;
   }
 
@@ -69,7 +69,7 @@ savedCalculationsRouter.post("/", authMiddleware, async (req, res) => {
     }
 
     if (typeof body.inputHash !== "string" || !body.inputHash.trim()) {
-      res.status(400).json({ code: "INVALID_BODY", message: "draft ve inputHash zorunludur." });
+      res.status(400).json({ code: "INVALID_BODY", message: "Dosya bilgileri eksik gönderildi." });
       return;
     }
 
@@ -112,7 +112,7 @@ savedCalculationsRouter.put("/:id", authMiddleware, async (req, res) => {
   ) {
     res.status(400).json({
       code: "INVALID_BODY",
-      message: "Geçerli hesap türü draft zorunludur.",
+      message: "Dosya bilgileri eksik gönderildi.",
     });
     return;
   }

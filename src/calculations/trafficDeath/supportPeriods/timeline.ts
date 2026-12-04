@@ -2,7 +2,6 @@ import { addDaysIso, addYearsToIso, compareIso } from "../../trafficInjury/dateU
 import {
   DECEASED_KEY,
   PROBABLE_CHILD_1_KEY,
-  PROBABLE_CHILD_2_KEY,
   PROBABLE_SPOUSE_KEY,
   SUPPORT_PERIOD_ASSUMPTIONS,
 } from "./config.js";
@@ -68,56 +67,83 @@ function exclusiveExitBoundary(
   return inclusiveLastDay;
 }
 
-function collectProbableFamilyEndDates(ctx: ParsedSupportContext): string[] {
-  const dates: string[] = [];
+/**
+ * Farazi aile takvimi: muhtemel evlilik tarihi ve farazi çocuk doğumları.
+ * SINGLE_FULL (bekar): evlilik öğrenim/askerlik sonrası 2 yıl, çocuklar 2'şer yıl arayla.
+ * FROM_DEATH (evli/dul): evlilik (varsa) ölümden 2 yıl sonra; ilk farazi çocuk evlilikten
+ * (evlilik yoksa ölümden) 2 yıl sonra, sonraki 2 yıl sonra.
+ */
+export function probableFamilySchedule(ctx: ParsedSupportContext): {
+  preDates: string[];
+  marriageDate: string | null;
+  children: Array<{ key: string; birthDate: string; exitGender: "male" | "female" }>;
+} | null {
+  const plan = ctx.probableFamily;
+  if (!plan) return null;
+  const { postMilitaryWaitYears, firstProbableChildAfterMarriageYears, secondProbableChildAfterFirstYears } =
+    SUPPORT_PERIOD_ASSUMPTIONS;
+  const preDates: string[] = [];
   let marriageDate: string | null = null;
-  const waitYears = SUPPORT_PERIOD_ASSUMPTIONS.postMilitaryWaitYears;
+  let firstChildBase: string | null = null;
 
-  let flowStart = ctx.deathDate;
-  if (ctx.isChildAtDeath && ctx.rearingEndDate) {
-    const rearingEnd = ctx.rearingEndDate;
-    if (compareIso(rearingEnd, ctx.deathDate) > 0) {
-      flowStart = rearingEnd;
-      dates.push(rearingEnd);
+  if (plan.mode === "SINGLE_FULL") {
+    let flowStart = ctx.deathDate;
+    if (ctx.isChildAtDeath && ctx.rearingEndDate) {
+      const rearingEnd = ctx.rearingEndDate;
+      if (compareIso(rearingEnd, ctx.deathDate) > 0) {
+        flowStart = rearingEnd;
+        preDates.push(rearingEnd);
+      }
     }
-  }
-
-  if (
-    ctx.deceasedGender === "male" &&
-    ctx.militaryStartDate &&
-    ctx.militaryEndExclusive &&
-    compareIso(ctx.militaryStartDate, flowStart) >= 0
-  ) {
-    const milEnd = ctx.militaryEndExclusive;
-    dates.push(milEnd);
-    marriageDate = addYearsToIso(milEnd, waitYears);
+    if (
+      ctx.deceasedGender === "male" &&
+      ctx.militaryStartDate &&
+      ctx.militaryEndExclusive &&
+      compareIso(ctx.militaryStartDate, flowStart) >= 0
+    ) {
+      const milEnd = ctx.militaryEndExclusive;
+      preDates.push(milEnd);
+      marriageDate = addYearsToIso(milEnd, postMilitaryWaitYears);
+    } else {
+      marriageDate = addYearsToIso(flowStart, postMilitaryWaitYears);
+    }
+    firstChildBase = marriageDate;
   } else {
-    marriageDate = addYearsToIso(flowStart, waitYears);
-  }
-
-  if (!marriageDate) return dates;
-  dates.push(marriageDate);
-
-  const child1Birth = addYearsToIso(
-    marriageDate,
-    SUPPORT_PERIOD_ASSUMPTIONS.firstProbableChildAfterMarriageYears
-  );
-  if (child1Birth) {
-    dates.push(child1Birth);
-    const exit1 = childSupportExitDate(child1Birth, "female", true);
-    if (exit1) dates.push(exit1);
-
-    const child2Birth = addYearsToIso(
-      child1Birth,
-      SUPPORT_PERIOD_ASSUMPTIONS.secondProbableChildAfterFirstYears
-    );
-    if (child2Birth) {
-      dates.push(child2Birth);
-      const exit2 = childSupportExitDate(child2Birth, "male", true);
-      if (exit2) dates.push(exit2);
+    if (plan.marriage) {
+      marriageDate = addYearsToIso(ctx.deathDate, postMilitaryWaitYears);
+      firstChildBase = marriageDate;
+    } else {
+      firstChildBase = ctx.deathDate;
     }
   }
 
+  const children: Array<{ key: string; birthDate: string; exitGender: "male" | "female" }> = [];
+  let prevBirth: string | null = null;
+  for (const key of plan.childKeys) {
+    const birth: string | null =
+      prevBirth == null
+        ? firstChildBase
+          ? addYearsToIso(firstChildBase, firstProbableChildAfterMarriageYears)
+          : null
+        : addYearsToIso(prevBirth, secondProbableChildAfterFirstYears);
+    if (!birth) break;
+    children.push({ key, birthDate: birth, exitGender: key === PROBABLE_CHILD_1_KEY ? "female" : "male" });
+    prevBirth = birth;
+  }
+
+  return { preDates, marriageDate: plan.marriage ? marriageDate : null, children };
+}
+
+function collectProbableFamilyEndDates(ctx: ParsedSupportContext): string[] {
+  const schedule = probableFamilySchedule(ctx);
+  if (!schedule) return [];
+  const dates: string[] = [...schedule.preDates];
+  if (schedule.marriageDate) dates.push(schedule.marriageDate);
+  for (const c of schedule.children) {
+    dates.push(c.birthDate);
+    const exit = childSupportExitDate(c.birthDate, c.exitGender, true);
+    if (exit) dates.push(exit);
+  }
   return dates;
 }
 
@@ -147,74 +173,32 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
     events.push({ date: milEnd, kind: "MILITARY_END", label: "Askerlik Dönemi" });
   }
 
-  if (ctx.generateProbableFamily) {
-    let marriageDate: string | null = null;
-    const waitYears = SUPPORT_PERIOD_ASSUMPTIONS.postMilitaryWaitYears;
-
-    let flowStart = ctx.deathDate;
-    if (ctx.isChildAtDeath && ctx.rearingEndDate) {
-      const rearingEnd = ctx.rearingEndDate;
-      if (compareIso(rearingEnd, ctx.deathDate) > 0) {
-        flowStart = rearingEnd;
-      }
-    }
-
-    if (
-      ctx.deceasedGender === "male" &&
-      ctx.militaryStartDate &&
-      ctx.militaryEndExclusive &&
-      compareIso(ctx.militaryStartDate, flowStart) >= 0
-    ) {
-      const milEnd = ctx.militaryEndExclusive;
-      marriageDate = addYearsToIso(milEnd, waitYears);
-    } else {
-      marriageDate = addYearsToIso(flowStart, waitYears);
-    }
-
-    if (marriageDate && compareIso(marriageDate, ctx.deathDate) > 0) {
-      events.push({
-        date: marriageDate,
-        kind: "PROBABLE_MARRIAGE",
-        factorKey: PROBABLE_SPOUSE_KEY,
-      });
-
-      const child1Birth = addYearsToIso(
-        marriageDate,
-        SUPPORT_PERIOD_ASSUMPTIONS.firstProbableChildAfterMarriageYears
-      );
-      if (child1Birth && compareIso(child1Birth, ctx.deathDate) > 0) {
+  const schedule = probableFamilySchedule(ctx);
+  if (schedule) {
+    // Muhtemel evlilik gerekiyorsa (bekar/dul) evlilik ölümden sonra olmalıdır; olmazsa farazi aile kurulmaz.
+    const marriageOk = !ctx.probableFamily?.marriage || (schedule.marriageDate != null && compareIso(schedule.marriageDate, ctx.deathDate) > 0);
+    if (marriageOk) {
+      if (schedule.marriageDate) {
         events.push({
-          date: child1Birth,
-          kind: "PROBABLE_CHILD_BIRTH",
-          factorKey: PROBABLE_CHILD_1_KEY,
+          date: schedule.marriageDate,
+          kind: "PROBABLE_MARRIAGE",
+          factorKey: PROBABLE_SPOUSE_KEY,
         });
-        const exit1 = childSupportExitDate(child1Birth, "female", true);
-        if (exit1 && compareIso(exit1, ctx.deathDate) > 0) {
+      }
+      for (const c of schedule.children) {
+        if (compareIso(c.birthDate, ctx.deathDate) <= 0) break;
+        events.push({
+          date: c.birthDate,
+          kind: "PROBABLE_CHILD_BIRTH",
+          factorKey: c.key,
+        });
+        const exit = childSupportExitDate(c.birthDate, c.exitGender, true);
+        if (exit && compareIso(exit, ctx.deathDate) > 0) {
           events.push({
-            date: exclusiveExitBoundary(exit1, ctx.deceasedProbableLifeEndDate),
+            date: exclusiveExitBoundary(exit, ctx.deceasedProbableLifeEndDate),
             kind: "PROBABLE_CHILD_EXIT",
-            factorKey: PROBABLE_CHILD_1_KEY,
+            factorKey: c.key,
           });
-        }
-
-        const child2Birth = addYearsToIso(
-          child1Birth,
-          SUPPORT_PERIOD_ASSUMPTIONS.secondProbableChildAfterFirstYears
-        );
-        if (child2Birth && compareIso(child2Birth, ctx.deathDate) > 0) {
-          events.push({
-            date: child2Birth,
-            kind: "PROBABLE_CHILD_BIRTH",
-            factorKey: PROBABLE_CHILD_2_KEY,
-          });
-          const exit2 = childSupportExitDate(child2Birth, "male", true);
-          if (exit2 && compareIso(exit2, ctx.deathDate) > 0) {
-            events.push({
-              date: exclusiveExitBoundary(exit2, ctx.deceasedProbableLifeEndDate),
-              kind: "PROBABLE_CHILD_EXIT",
-              factorKey: PROBABLE_CHILD_2_KEY,
-            });
-          }
         }
       }
     }

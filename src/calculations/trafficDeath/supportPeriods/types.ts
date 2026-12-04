@@ -80,6 +80,17 @@ export interface SupportPeriodMotorResult {
   errors: string[];
 }
 
+/**
+ * Varsayımsal (farazi) aile planı — yalnız pay hesabı içindir.
+ * SINGLE_FULL: bekar/çocuksuz; evlilik askerlik/öğrenim akışına göre, ardından 2 çocuk.
+ * FROM_DEATH: evli veya dul; evlilik (varsa) ölümden 2 yıl sonra, çocuklar 2'şer yıl arayla.
+ */
+export interface ProbableFamilyPlan {
+  mode: "SINGLE_FULL" | "FROM_DEATH";
+  marriage: boolean;
+  childKeys: string[];
+}
+
 export interface ParsedSupportContext {
   deathDate: string;
   calculationDate: string;
@@ -90,6 +101,7 @@ export interface ParsedSupportContext {
   hasRealChildren: boolean;
   hasRealSpouse: boolean;
   generateProbableFamily: boolean;
+  probableFamily: ProbableFamilyPlan | null;
   /** Askerlik başlangıcı (dahil) — yalnız askerliğini yapmamış erkek müteveffa. */
   militaryStartDate: string | null;
   /** Askerlik bitişinden sonraki ilk gün (hariç sınır). */

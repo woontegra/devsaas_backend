@@ -41,7 +41,7 @@ reportRouter.post(
       res.status(410).json({
         code: "LEGACY_REPORT_DISABLED",
         error: "Legacy report disabled",
-        message: "Bu endpoint varsayılan olarak kapalıdır. ENABLE_LEGACY_REPORT=true ile açılabilir.",
+        message: "Bu işlem kullanılamıyor.",
       });
       return;
     }

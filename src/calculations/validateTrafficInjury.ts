@@ -44,6 +44,9 @@ const VALID_DEFENDANT_TYPES = new Set<DefendantType>([
   "CORPORATE_VEHICLE_OWNER",
   "COMPULSORY_TRAFFIC_INSURER",
   "CASCO_INSURER",
+  "EMPLOYER",
+  "SUBCONTRACTOR",
+  "WORK_ACCIDENT_INSURER",
 ]);
 
 const ZMTS_DEFENDANT_TYPE: DefendantType = "COMPULSORY_TRAFFIC_INSURER";
@@ -377,16 +380,11 @@ function validateCaregivers(errors: ValidationIssue[], rows: CaregiverExpenseRow
     const hasAmount = (row.amount ?? 0) !== 0;
     if (!row.durationType && !hasDates && !hasAmount) return;
 
+    // Gün/ay süresi seçimliktir: girilmezse (ve bitiş de yoksa) bakıcı gideri hesaba girmez.
     if (row.durationType === "DAY" || row.durationType === "MONTH") {
       const v = row.durationValue;
-      if (v == null || !Number.isFinite(v) || v <= 0) {
-        pushError(
-          errors,
-          `${prefix}.durationValue`,
-          "REQUIRED",
-          row.durationType === "DAY" ? "Bakıcı süresi (gün) girilmelidir." : "Bakıcı süresi (ay) girilmelidir."
-        );
-      }
+      const noValue = v == null || !Number.isFinite(v) || v <= 0;
+      if (noValue && isBlankString(row.endDate)) return;
     }
     // Süre seçiliyse tarihler boş kalabilir: başlangıç kaza tarihi, bitiş program tarafından bulunur.
     if (!row.durationType || (!isBlankString(row.startDate) && !isBlankString(row.endDate))) {
@@ -409,11 +407,11 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  if (!isObject(input) || input.calculationType !== "TRAFFIC_INJURY") {
+  if (!isObject(input) || (input.calculationType !== "TRAFFIC_INJURY" && input.calculationType !== "WORK_INJURY")) {
     return fail("Geçersiz trafik yaralanma taslağı.");
   }
   if (input.schemaVersion !== CALCULATION_SCHEMA_VERSION) {
-    pushError(errors, "schemaVersion", "UNSUPPORTED_SCHEMA", "schemaVersion 2 olmalıdır.");
+    pushError(errors, "schemaVersion", "UNSUPPORTED_SCHEMA", "Dosya eski bir sürümle oluşturulmuş. Sayfayı yenileyip tekrar deneyin.");
   }
 
   const draft = input as unknown as TrafficInjuryDraft;
