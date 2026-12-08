@@ -65,13 +65,14 @@ class UdfBuilder {
   table(block: TableBlock) {
     const { grid, alignRightFrom, weights } = block;
     const cols = grid.columns.length;
+    const textSize = block.keepTogether ? 8 : 10;
     const totalW = weights.reduce((a, b) => a + b, 0) || cols;
     const spans = weights.map((w) => Math.max(30, Math.round((w / totalW) * CONTENT_WIDTH)));
     const rowXml = (cells: string[], header: boolean, bold: boolean) => {
       const cellsXml = cells
         .map((c, i) => {
           const align: Align = header ? 1 : i >= alignRightFrom ? 2 : 0;
-          const p = this.paragraphXml([{ text: c, bold, size: 10 }], { align });
+          const p = this.paragraphXml([{ text: c, bold, size: textSize }], { align });
           return `<cell align="vcenter"${
             header ? ` fillColor="${0xffe8eef5 | 0}"` : ""
           }>${p}</cell>`;
@@ -118,6 +119,10 @@ function renderBlock(b: UdfBuilder, block: ReportBlock): void {
       b.paragraph([{ text: block.text, size: 10 }]);
       return;
     case "paragraph":
+      if (block.note) {
+        b.paragraph([{ text: block.text, size: 9 }], { align: 3, spaceAbove: 6, spaceBelow: 3 });
+        return;
+      }
       b.paragraph([{ text: block.text, bold: block.bold }], { align: 3, spaceBelow: 3 });
       return;
     case "kv":

@@ -1,3 +1,5 @@
+import { buildTrafficDeathReportBlocks } from "../reports/trafficDeath/trafficDeathReportLayout.js";
+import { renderReportBlocksToUdf } from "../reports/udf/udfReport.js";
 import { Router } from "express";
 import { authMiddleware } from "../middleware/authMiddleware.js";
 import type { AuthRequest } from "../middleware/authMiddleware.js";
@@ -15,6 +17,8 @@ import { isDeathDraft, isInjuryDraft } from "../calculations/types.js";
 import { buildCalculationReviewSummaryForDraft } from "../calculations/buildReviewSummary.js";
 import {
   generateTrafficInjuryWordReport,
+  generateTrafficInjuryPdfReport,
+  generateTrafficInjuryUdfReport,
   trafficInjuryReportFilename,
 } from "../reports/trafficInjury/trafficInjuryWordReport.js";
 import {
@@ -313,7 +317,13 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
     return;
   }
 
-  const format = req.query.format === "pdf" ? "pdf" : "docx";
+  const format = req.query.format === "pdf" ? "pdf" : req.query.format === "udf" ? "udf" : "docx";
+  const contentType =
+    format === "pdf"
+      ? "application/pdf"
+      : format === "udf"
+        ? "application/octet-stream"
+        : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
   if (isDeathDraft(draft)) {
     try {
@@ -323,14 +333,11 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
       const buffer =
         format === "pdf"
           ? await generateTrafficDeathPdfReport(model)
-          : await generateTrafficDeathWordReport(model);
+          : format === "udf"
+            ? renderReportBlocksToUdf(buildTrafficDeathReportBlocks(model))
+            : await generateTrafficDeathWordReport(model);
       const filename = trafficDeathReportFilename(deathDraft, format);
-      res.setHeader(
-        "Content-Type",
-        format === "pdf"
-          ? "application/pdf"
-          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      );
+      res.setHeader("Content-Type", contentType);
       res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);
       res.setHeader("X-Calculation-Access-Code", access.code);
       if (access.inputHash) {
@@ -350,7 +357,7 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
     return;
   }
 
-  if (!isInjuryDraft(draft) || format === "pdf") {
+  if (!isInjuryDraft(draft)) {
     res.status(501).json({
       code: "REPORT_NOT_AVAILABLE",
       message: "Bu hesap türü için istenen rapor biçimi kullanılamaz.",
@@ -361,9 +368,14 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
   try {
     const injuryDraft = draft as TrafficInjuryDraft;
     const result = calculateTrafficInjury(injuryDraft);
-    const buffer = await generateTrafficInjuryWordReport(injuryDraft, result);
-    const filename = trafficInjuryReportFilename(injuryDraft);
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    const buffer =
+      format === "pdf"
+        ? await generateTrafficInjuryPdfReport(injuryDraft, result)
+        : format === "udf"
+          ? generateTrafficInjuryUdfReport(injuryDraft, result)
+          : await generateTrafficInjuryWordReport(injuryDraft, result);
+    const filename = trafficInjuryReportFilename(injuryDraft, format);
+    res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);
     res.setHeader("X-Calculation-Access-Code", access.code);
     if (access.inputHash) {
@@ -373,11 +385,11 @@ calculationsRouter.post("/report", authMiddleware, async (req, res) => {
       type: AnalyticsEventType.REPORT_CREATED,
       userId,
       sessionId: (req as AuthRequest).user?.sid,
-      props: { calculationType: injuryDraft.calculationType, format: "docx" },
+      props: { calculationType: injuryDraft.calculationType, format },
     });
     res.send(buffer);
   } catch (err) {
     console.error("[calculations/report]", err instanceof Error ? err.message : err);
-    res.status(500).json({ error: "Word raporu oluşturulamadı." });
+    res.status(500).json({ error: "Rapor oluşturulamadı." });
   }
 });

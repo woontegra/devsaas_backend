@@ -19,6 +19,15 @@ function normalizeMoney(value: number | null | undefined): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Garame ayarı: yalnızca hesaba etki eden alanlar. */
+function normalizeGarameSettings(s: TrafficDeathDraft["zmtsGarame"]) {
+  return {
+    insurerInCase: s?.insurerInCase !== false,
+    forceGarame: s?.forceGarame === true,
+    personLimit: normalizeMoney(s?.personLimit),
+  };
+}
+
 function normalizePayments(payments: TrafficDeathDraft["zmtsPayments"], withClaimant = false) {
   return (payments ?? []).map((p) => ({
     paymentDate: normalizeDate(p.paymentDate),
@@ -95,5 +104,7 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     })),
     zmtsPayments: normalizePayments(draft.zmtsPayments, true),
     cascoPayments: normalizePayments(draft.cascoPayments, true),
+    zmtsGarame: normalizeGarameSettings(draft.zmtsGarame),
+    cascoGarame: normalizeGarameSettings(draft.cascoGarame),
   };
 }

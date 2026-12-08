@@ -2,23 +2,10 @@ import type { DefendantParty, DefendantType, IncomeMode, TrafficInjuryDraft } fr
 import type { TrafficInjuryCalculationResult, TrafficInjuryPeriodRow, InsuranceDeductionGroup } from "../../calculations/trafficInjury/types.js";
 import { computeEffectiveTemporaryRange } from "../../calculations/tempIncapacityPeriodUtils.js";
 import { isGarameEnabled } from "../../calculations/trafficInjury/insuranceGarame.js";
-import {
-  A4_SECTION,
-  AlignmentType,
-  Document,
-  Packer,
-  Paragraph,
-  Table,
-  TextRun,
-  bodyParagraph,
-  dataTable,
-  futurePeriodTable,
-  heading,
-  kvTable,
-  pageFooter,
-  subheading,
-  type FuturePeriodTableRow,
-} from "./docxLayout.js";
+import { RESPONSIBILITY_NOTE as _NOTE, type ReportBlock, type TableBlock } from "../trafficDeath/trafficDeathReportLayout.js";
+import { renderReportBlocksToDocx } from "../trafficDeath/trafficDeathWordReport.js";
+import { renderReportBlocksToPdf } from "../trafficDeath/trafficDeathPdfReport.js";
+import { renderReportBlocksToUdf } from "../udf/udfReport.js";
 import {
   formatDateIso,
   formatDecimalYears,
@@ -30,6 +17,28 @@ import {
   formatReportTimestamp,
   formatTrhYmd,
 } from "./reportFormat.js";
+
+const RESPONSIBILITY_NOTE = _NOTE;
+type Block = ReportBlock;
+const heading = (text: string): Block => ({ kind: "heading", text });
+const subheading = (text: string): Block => ({ kind: "subheading", text });
+const bodyParagraph = (text: string, _opts?: { spacingAfter?: number }): Block => ({ kind: "paragraph", text });
+const kvTable = (rows: Array<[string, string]>): Block => ({ kind: "kv", rows });
+/** Tablo: ilk sütunlar sola, kalan sütunlar sağa hizalı. */
+function dataTable(
+  columns: string[],
+  rows: string[][],
+  totalRow?: string[],
+  opts?: { alignRightFrom?: number; weights?: number[]; keepTogether?: boolean }
+): TableBlock {
+  return {
+    kind: "table",
+    grid: { columns, rows, ...(totalRow ? { footer: [totalRow] } : {}) },
+    alignRightFrom: opts?.alignRightFrom ?? 1,
+    weights: opts?.weights ?? columns.map(() => 1),
+    ...(opts?.keepTogether ? { keepTogether: true } : {}),
+  };
+}
 
 const DEFENDANT_LABELS: Record<DefendantType, string> = {
   INDIVIDUAL_DRIVER: "Gerçek Kişi Şoför",
@@ -131,10 +140,10 @@ function coefficientDescription(result: TrafficInjuryCalculationResult): string 
   return `Kaza tarihindeki net asgari ücrete göre hesaplanan katsayı: ${c.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}. Hesap tarihindeki aylık net gelir bu katsayı ile kaza tarihi asgari ücret dönemine uyarlanmıştır.`;
 }
 
-function legalInterestDeductionBlock(title: string, group: InsuranceDeductionGroup): Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> {
+function legalInterestDeductionBlock(title: string, group: InsuranceDeductionGroup): Block[] {
   if (group.rows.length === 0) return [];
 
-  const blocks: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [
+  const blocks: Block[] = [
     subheading(title),
     bodyParagraph("Ana Para × Yasal Faiz Oranı × Gün Sayısı / 36500 = Faiz", { spacingAfter: 80 }),
   ];
@@ -178,43 +187,55 @@ function legalInterestDeductionBlock(title: string, group: InsuranceDeductionGro
   return blocks;
 }
 
-function buildConclusionParagraph(draft: TrafficInjuryDraft, result: TrafficInjuryCalculationResult): string {
+/** Sonuç: her kalem ayrı numaralı madde; toplam yazılmaz. */
+function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryCalculationResult): Block[] {
   const c = draft.common;
-  const ins = result.insuranceDeductions;
-  const hasInsurance = ins.zmts.deductionTotal > 0 || ins.casco.deductionTotal > 0;
-  const insurancePart = hasInsurance
-    ? `ZMTS faizli mahsup ${formatMoney(ins.zmts.deductionTotal)}, Kasko faizli mahsup ${formatMoney(ins.casco.deductionTotal)} düşülmesi sonucunda sigorta ödemeleri sonrası tazminat ${formatMoney(result.finalCompensationAfterInsurance)} olarak hesaplanmıştır. `
-    : "";
-  return (
-    `Yukarıda ${formatDateIso(c.eventDate)} kaza tarihi ve ${formatDateIso(c.calculationDate)} hesap tarihi esas alınarak, ` +
-    `TRH-2010 yaşam tablosu ve girilen gelir/maluliyet verileri çerçevesinde yapılan aktüerya hesabında; ` +
-    `geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityTotal)}, ` +
-    `işlemiş dönem sürekli iş göremezlik zararı ${formatMoney(result.processedPermanentTotal)}, ` +
-    `işleyecek dönem sürekli iş göremezlik zararı ${formatMoney(result.futurePermanentTotal)}` +
-    (result.caregiver ? `, bakıcı gideri ${formatMoney(result.caregiverTotal)}` : "") +
-    ` olmak üzere ` +
-    `toplam zarar ${formatMoney(result.totalDamageBeforeFault)} olarak hesaplanmıştır. ` +
-    `Davacı kusur oranı ${formatPercent(result.injuredFaultRate)} geçici iş göremezlik, maluliyet${result.caregiver ? " ve bakıcı gideri" : ""} zararlarına ayrı ayrı uygulanması sonucunda ` +
-    `kusur sonrası geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityAfterFault)}, ` +
-    ((result.socialAidApplied ?? 0) > 0
-      ? `kusur sonrası geçici iş göremezlik zararından sosyal yardım ödeneğinin davacı kusuru dışında kalan ${formatMoney(result.socialAidApplied ?? 0)} tutarındaki kısmı düşülerek ${formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)}, `
-      : "") +
-    `kusur sonrası maluliyet zararı ${formatMoney(result.permanentAfterFault)}` +
-    (result.caregiver ? `, kusur sonrası bakıcı gideri ${formatMoney(result.caregiverAfterFault)}` : "") +
-    ` olmak üzere kusur sonrası toplam zarar ${formatMoney(result.totalAfterFault)} olarak hesaplanmıştır. ` +
-    (result.permanentAfterPSD != null
-      ? `Peşin sermaye değeri (PSD) ve ZMTS / Kasko ödemeleri yalnızca kusur sonrası maluliyet zararından düşülmüş; ` +
-        ((result.psdDeductibleAfterFault ?? 0) > 0
-          ? `toplam ${formatMoney(result.psdTotal)} PSD'nin kusur sonrası ${formatMoney(result.psdDeductibleAfterFault)} tutarındaki kısmı düşülerek maluliyet ${formatMoney(result.permanentAfterPSD)}, `
-          : "") +
-        (hasInsurance
-          ? `ZMTS ${formatMoney(ins.zmts.deductionTotal)} ve Kasko ${formatMoney(ins.casco.deductionTotal)} faizli ödemeleri düşülerek maluliyet ${formatMoney(result.permanentAfterInsurance ?? 0)} `
-          : `mahsup sonrası maluliyet ${formatMoney(result.permanentAfterInsurance ?? 0)} `) +
-        `olarak bulunmuştur. Geçici iş göremezlik${result.caregiver ? ", bakıcı gideri" : ""}${(result.otherExpenses ?? []).length > 0 ? ", kusur sonrası hastane/yol masrafları" : ""} ve mahsup sonrası maluliyet toplanarak nihai tazminat ${formatMoney(result.finalCompensationAfterInsurance)} olarak tespit edilmiştir. `
-      : `Toplam ${formatMoney(result.psdTotal)} tutarındaki PSD mahsup edilmesi sonucunda PSD sonrası zarar ${formatMoney(result.totalAfterPSD)}; sigorta/garame öncesi nihai tazminat ${formatMoney(result.finalCompensationBeforeInsurance)} olarak tespit edilmiştir. ` +
-        insurancePart) +
-    `Bu rapor, program tarafından yapılan hesaplamanın özetidir; kullanıcı gerekli gördüğü hallerde metni düzenleyebilir.`
-  );
+  const fault = `davacı kusuru (${formatPercent(result.injuredFaultRate)}) düşüldükten sonra`;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const items: string[] = [];
+
+  let temp = `Geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityTotal)} olup, ${fault} ${formatMoney(result.temporaryIncapacityAfterFault)}`;
+  if ((result.socialAidApplied ?? 0) > 0) {
+    temp += `, sosyal yardım ödeneğinin davacı kusuru dışında kalan ${formatMoney(result.socialAidApplied ?? 0)}'lik kısmı düşüldükten sonra ${formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)}`;
+  }
+  items.push(`${temp},`);
+  items.push(`İşlemiş dönem sürekli iş göremezlik zararı ${formatMoney(result.processedPermanentTotal)},`);
+  items.push(`İşleyecek dönem sürekli iş göremezlik zararı ${formatMoney(result.futurePermanentTotal)},`);
+  const n = items.length;
+  items.push(`Sürekli iş göremezlik zararı (${n - 1}+${n}), ${fault} ${formatMoney(result.permanentAfterFault)},`);
+
+  let maluliyet = result.permanentAfterFault;
+  const psd = result.psdDeductibleAfterFault ?? 0;
+  if (psd > 0) {
+    maluliyet = result.permanentAfterPSD ?? r2(maluliyet - psd);
+    items.push(`Peşin sermaye değerinin kusur sonrası ${formatMoney(psd)}'lik kısmı düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
+  }
+  const zmts = result.insuranceDeductions.zmts.deductionTotal;
+  const casco = result.insuranceDeductions.casco.deductionTotal;
+  if (zmts > 0) {
+    maluliyet = casco > 0 ? r2(maluliyet - zmts) : result.permanentAfterInsurance ?? r2(maluliyet - zmts);
+    items.push(`ZMTS ödemesinin yasal faizli tutarı ${formatMoney(zmts)} düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
+  }
+  if (casco > 0) {
+    maluliyet = result.permanentAfterInsurance ?? r2(maluliyet - casco);
+    items.push(`Kasko ödemesinin yasal faizli tutarı ${formatMoney(casco)} düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
+  }
+  if (result.caregiver) {
+    items.push(`Bakıcı gideri ${formatMoney(result.caregiverTotal)} olup, ${fault} ${formatMoney(result.caregiverAfterFault)},`);
+  }
+  for (const r of result.otherExpenses ?? []) {
+    items.push(`${otherExpenseTitle(r.kind, r.name)} ${formatMoney(r.amount)} olup, ${fault} ${formatMoney(r.afterFault)},`);
+  }
+
+  const lines: Block[] = [
+    bodyParagraph(
+      `${formatDateIso(c.eventDate)} kaza tarihi ve ${formatDateIso(c.calculationDate)} hesap tarihi esas alınarak yukarıda açıklanan şekilde yapılan hesaplamaya göre;`
+    ),
+    ...items.map((text, i) => bodyParagraph(`${i + 1}. ${text}`)),
+    bodyParagraph("olarak hesaplanmıştır."),
+  ];
+  // Sonuç maddeleri sayfaya sığıyorsa bölünmeden aynı sayfada kalır.
+  return [{ kind: "group", blocks: lines }];
 }
 
 /** 105 gün → "3,5 ay"; 46 gün → "1 ay 16 gün" (1 ay = 30 gün) */
@@ -235,11 +256,11 @@ function caregiverDurationText(result: TrafficInjuryCalculationResult): string {
   return "Girilen tarih aralığı";
 }
 
-function caregiverSection(result: TrafficInjuryCalculationResult): Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> {
+function caregiverSection(result: TrafficInjuryCalculationResult): Block[] {
   const c = result.caregiver;
   if (!c) return [];
   const byMonth = c.durationType === "MONTH";
-  const blocks: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [
+  const blocks: Block[] = [
     heading("9-A. Bakıcı Gideri"),
     kvTable([
       ["Bakım süresi", caregiverDurationText(result)],
@@ -272,7 +293,8 @@ function caregiverSection(result: TrafficInjuryCalculationResult): Array<Instanc
         ]),
         byMonth
           ? ["", "", "", "Alt toplam", formatMoney(c.processedTotal)]
-          : ["", "", "", "", "Alt toplam", formatMoney(c.processedTotal)]
+          : ["", "", "", "", "Alt toplam", formatMoney(c.processedTotal)],
+        { alignRightFrom: 2, keepTogether: true }
       )
     );
   }
@@ -291,7 +313,8 @@ function caregiverSection(result: TrafficInjuryCalculationResult): Array<Instanc
           formatMoneyPlain(r.increasedAmount ?? 0),
           formatMoneyPlain(r.periodDamage),
         ]),
-        ["", "", "", "", "", "", "Alt toplam", formatMoneyPlain(c.futureTotal)]
+        ["", "", "", "", "", "", "Alt toplam", formatMoneyPlain(c.futureTotal)],
+        { alignRightFrom: 2, keepTogether: true }
       )
     );
   }
@@ -310,7 +333,7 @@ function otherExpenseTitle(kind: "HOSPITAL" | "TRAVEL", name: string): string {
   return name ? `${base} (${name})` : base;
 }
 
-function otherExpensesSection(result: TrafficInjuryCalculationResult): Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> {
+function otherExpensesSection(result: TrafficInjuryCalculationResult): Block[] {
   const rows = result.otherExpenses ?? [];
   if (rows.length === 0) return [];
   return [
@@ -333,7 +356,7 @@ function otherExpensesSection(result: TrafficInjuryCalculationResult): Array<Ins
   ];
 }
 
-function tempTable(result: TrafficInjuryCalculationResult): InstanceType<typeof Table> {
+function tempTable(result: TrafficInjuryCalculationResult): TableBlock {
   const rows = result.temporaryIncapacityPeriods;
   if (rows.length === 0) {
     return dataTable(
@@ -344,7 +367,8 @@ function tempTable(result: TrafficInjuryCalculationResult): InstanceType<typeof 
   return dataTable(
     ["Başlangıç", "Bitiş", "Gün", "Aylık net", "Günlük net", "Oran", "Dönem zararı"],
     rows.map((r) => tempRowCells(r)),
-    ["", "", "", "", "", "Alt toplam", formatMoney(result.temporaryIncapacityTotal)]
+    ["", "", "", "", "", "Alt toplam", formatMoney(result.temporaryIncapacityTotal)],
+    { alignRightFrom: 2, keepTogether: true }
   );
 }
 
@@ -360,7 +384,7 @@ function tempRowCells(r: TrafficInjuryPeriodRow): string[] {
   ];
 }
 
-function processedTable(result: TrafficInjuryCalculationResult): InstanceType<typeof Table> {
+function processedTable(result: TrafficInjuryCalculationResult): TableBlock {
   const rows = result.processedPeriods.filter((r) => r.periodKind === "processed_permanent");
   if (rows.length === 0) {
     return dataTable(
@@ -379,7 +403,8 @@ function processedTable(result: TrafficInjuryCalculationResult): InstanceType<ty
       formatPercent(r.disabilityRate),
       formatMoney(r.periodDamage),
     ]),
-    ["", "", "", "", "", "Alt toplam", formatMoney(result.processedPermanentTotal)]
+    ["", "", "", "", "", "Alt toplam", formatMoney(result.processedPermanentTotal)],
+    { alignRightFrom: 2, keepTogether: true }
   );
 }
 
@@ -389,66 +414,62 @@ function formatPhaseLabel(phase: "ACTIVE" | "PASSIVE" | undefined): string {
   return "—";
 }
 
-function buildFutureTableRows(rows: TrafficInjuryPeriodRow[]): FuturePeriodTableRow[] {
-  const out: FuturePeriodTableRow[] = [];
+const FUTURE_COLUMNS = [
+  "Başlangıç",
+  "Bitiş",
+  "Gün",
+  "%10 artış çarpanı (KN)",
+  "%10 iskonto çarpanı (1/KN)",
+  "Günlük ücret",
+  "İskontolu dönem geliri",
+  "Maluliyet oranı",
+  "Dönem zararı",
+];
+const FUTURE_WEIGHTS = [10, 10, 7, 13, 13, 10, 13, 9, 13];
+
+function buildFutureTableRows(rows: TrafficInjuryPeriodRow[]): string[][] {
+  const out: string[][] = [];
   let lastPhase: "ACTIVE" | "PASSIVE" | undefined;
+  const hasBothPhases = rows.some((x) => x.phase === "ACTIVE") && rows.some((x) => x.phase === "PASSIVE");
 
   for (const r of rows) {
     if (r.phase && r.phase !== lastPhase) {
-      const hasBothPhases =
-        rows.some((x) => x.phase === "ACTIVE") && rows.some((x) => x.phase === "PASSIVE");
-      if (hasBothPhases) {
-        out.push({ kind: "phase", label: formatPhaseLabel(r.phase) });
-      }
+      if (hasBothPhases) out.push([formatPhaseLabel(r.phase), "", "", "", "", "", "", "", ""]);
       lastPhase = r.phase;
     }
-
-    out.push({
-      kind: "data",
-      cells: [
-        formatDateIso(r.startDate),
-        formatDateIso(r.endDate),
-        String(r.dayCount),
-        formatKn8(r.kn),
-        formatKn8(r.discountFactor),
-        formatMoneyPlain(r.dailyNetIncome),
-        formatMoneyPlain(r.discountedIncome),
-        formatPercent(r.disabilityRate),
-        formatMoneyPlain(r.periodDamage),
-      ],
-    });
+    out.push([
+      formatDateIso(r.startDate),
+      formatDateIso(r.endDate),
+      String(r.dayCount),
+      formatKn8(r.kn),
+      formatKn8(r.discountFactor),
+      formatMoneyPlain(r.dailyNetIncome),
+      formatMoneyPlain(r.discountedIncome),
+      formatPercent(r.disabilityRate),
+      formatMoneyPlain(r.periodDamage),
+    ]);
   }
-
   return out;
 }
 
-function futureTable(result: TrafficInjuryCalculationResult): InstanceType<typeof Table> {
+function futureTable(result: TrafficInjuryCalculationResult): TableBlock {
   const rows = result.futurePeriods;
+  const opts = { alignRightFrom: 2, weights: FUTURE_WEIGHTS, keepTogether: true };
   if (rows.length === 0) {
-    return futurePeriodTable([
-      {
-        kind: "data",
-        cells: ["—", "—", "—", "—", "—", "—", "—", "—", "Dönem yok"],
-      },
-    ]);
+    return dataTable(FUTURE_COLUMNS, [["—", "—", "—", "—", "—", "—", "—", "—", "Dönem yok"]], undefined, opts);
   }
-  return futurePeriodTable(buildFutureTableRows(rows), [
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "Alt toplam",
-    formatMoneyPlain(result.futurePermanentTotal),
-  ]);
+  return dataTable(
+    FUTURE_COLUMNS,
+    buildFutureTableRows(rows),
+    ["", "", "", "", "", "", "", "Alt toplam", formatMoneyPlain(result.futurePermanentTotal)],
+    opts
+  );
 }
 
 function insuranceSection(
   draft: TrafficInjuryDraft,
   result: TrafficInjuryCalculationResult
-): Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> {
+): Block[] {
   const zmts = draft.zmtsPayments.filter((p) => p.paymentDate || p.paymentAmount > 0);
   const casco = draft.cascoPayments.filter((p) => p.paymentDate || p.paymentAmount > 0);
   const hasGarame = [...zmts, ...casco].some(isGarameEnabled);
@@ -457,11 +478,11 @@ function insuranceSection(
     return [bodyParagraph("Girilen ZMTS/Kasko ödeme kaydı bulunmamaktadır.")];
   }
 
-  const blocks: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [
+  const blocks: Block[] = [
     bodyParagraph(
       hasGarame
-        ? "Aşağıdaki sigorta ödeme ve limit bilgileri dosya verisinden aktarılmıştır. Garame alt bölümleri yalnızca garame hesabı açık kayıtlar için gösterilir; nihai garame hesabı bu fazda uygulanmamaktadır."
-        : "Aşağıdaki sigorta ödeme ve limit bilgileri dosya verisinden aktarılmıştır. Nihai sigorta mahsubu/garame hesabı bu fazda uygulanmamaktadır.",
+        ? "Aşağıdaki sigorta ödeme ve limit bilgileri dosya verisinden aktarılmıştır. Garame alt bölümleri yalnızca garame hesabı seçilen kayıtlar için gösterilir."
+        : "Aşağıdaki sigorta ödeme ve limit bilgileri dosya verisinden aktarılmıştır.",
       { spacingAfter: 120 }
     ),
   ];
@@ -513,33 +534,24 @@ function insuranceSection(
   return blocks;
 }
 
-export function buildTrafficInjuryWordDocument(
+export function buildTrafficInjuryReportBlocks(
   draft: TrafficInjuryDraft,
   result: TrafficInjuryCalculationResult
-): InstanceType<typeof Document> {
+): Block[] {
   const le = result.lifeExpectancy;
   const liabilityLines =
     draft.liability.parties.length > 0
       ? draft.liability.parties.map((p) => `${p.name}: ${formatPercent(p.faultRatio)}`).join("; ")
       : "—";
 
-  const children: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 200 },
-      children: [new TextRun({ text: "AKTÜERYA HESAP RAPORU", bold: true, size: 36, color: "0F5F63" })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 400 },
-      children: [
-        new TextRun({
-          text: `Hesap türü: ${draft.calculationType === "WORK_INJURY" ? "İş Kazası Yaralanma" : "Trafik Kazası Yaralanma"}`,
-          size: 24,
-          color: "444444",
-        }),
+  const children: Block[] = [
+    {
+      kind: "title",
+      lines: [
+        "AKTÜERYA HESAP RAPORU",
+        `Hesap türü: ${draft.calculationType === "WORK_INJURY" ? "İş Kazası Yaralanma" : "Trafik Kazası Yaralanma"}`,
       ],
-    }),
+    },
 
     heading("2. Dosya / Taraflar"),
     kvTable([
@@ -698,53 +710,44 @@ export function buildTrafficInjuryWordDocument(
     heading("11. ZMTS / Kasko / Garame"),
     ...insuranceSection(draft, result),
 
-    heading("12. Sonuç ve Kanaat"),
-    bodyParagraph(buildConclusionParagraph(draft, result)),
-
-    new Paragraph({
-      spacing: { before: 400 },
-      children: [
-        new TextRun({
-          text: `Rapor oluşturulma: ${formatReportTimestamp()}`,
-          size: 18,
-          italics: true,
-          color: "666666",
-        }),
-      ],
-    }),
+    heading("12. Sonuç"),
+    ...buildConclusionBlocks(draft, result),
+    { kind: "paragraph", text: `Rapor oluşturulma: ${formatReportTimestamp()}`, note: true },
+    { kind: "paragraph", text: RESPONSIBILITY_NOTE, note: true },
   ];
 
   if (result.warnings.length > 0) {
-    children.splice(
-      2,
-      0,
-      bodyParagraph(`Motor uyarıları: ${result.warnings.join(" · ")}`, { spacingAfter: 200 })
-    );
+    children.splice(1, 0, bodyParagraph(`Uyarılar: ${result.warnings.join(" · ")}`));
   }
 
-  return new Document({
-    sections: [
-      {
-        properties: A4_SECTION,
-        footers: { default: pageFooter() },
-        children,
-      },
-    ],
-  });
+  return children;
 }
 
 export async function generateTrafficInjuryWordReport(
   draft: TrafficInjuryDraft,
   result: TrafficInjuryCalculationResult
 ): Promise<Buffer> {
-  const doc = buildTrafficInjuryWordDocument(draft, result);
-  return Packer.toBuffer(doc);
+  return renderReportBlocksToDocx(buildTrafficInjuryReportBlocks(draft, result));
 }
 
-export function trafficInjuryReportFilename(draft: TrafficInjuryDraft): string {
+export async function generateTrafficInjuryPdfReport(
+  draft: TrafficInjuryDraft,
+  result: TrafficInjuryCalculationResult
+): Promise<Buffer> {
+  return renderReportBlocksToPdf(
+    buildTrafficInjuryReportBlocks(draft, result),
+    `${draft.calculationType === "WORK_INJURY" ? "İş Kazası" : "Trafik Kazası"} Yaralanma Hesap Raporu`
+  );
+}
+
+export function generateTrafficInjuryUdfReport(draft: TrafficInjuryDraft, result: TrafficInjuryCalculationResult): Buffer {
+  return renderReportBlocksToUdf(buildTrafficInjuryReportBlocks(draft, result));
+}
+
+export function trafficInjuryReportFilename(draft: TrafficInjuryDraft, ext: "docx" | "pdf" | "udf" = "docx"): string {
   const base =
     draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : "trafik-yaralanma");
   const safe = base.replace(/[^\w\u00C0-\u024F.-]+/gu, "-").replace(/-+/g, "-");
   const date = draft.common.calculationDate || new Date().toISOString().slice(0, 10);
-  return `aktüerya-${safe}-${date}.docx`;
+  return `aktüerya-${safe}-${date}.${ext}`;
 }

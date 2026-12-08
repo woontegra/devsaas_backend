@@ -85,25 +85,32 @@ export interface TrafficDeathClaimantLoss {
   cascoPaymentDetails?: ClaimantUpdatedPaymentDetail[];
 }
 
-/** Garame açıkken: mahsup sonrası kalan zarar oranına göre kişi başı limit sorumluluk payı. */
+/** Garame: poliçe limitinin hak sahiplerinin tazminat oranına göre paylaştırılması. */
 export interface TrafficDeathGarameResponsibilityShareRow {
   claimantId: string;
   claimantName: string;
   relationLabel: string;
   claimantStatus: "PLAINTIFF" | "OUT_OF_CASE" | "SYNTHETIC" | null;
-  /** Mahsup sonrası kalan zarar (garame matrahı). */
-  remainingLoss: number;
-  /** remainingLoss / totalRemainingLoss; toplam 0 ise 0. */
+  /** Garame matrahı: kusur, yetiştirme gideri, evlenme ihtimali ve SGK sonrası; sigorta ödemelerinden önce. */
+  compensation: number;
+  /** compensation / totalCompensation */
   garameRatio: number;
-  /** İlgili sigorta türünün ortak kişi başı limiti. */
-  personLimit: number;
-  /** garameRatio × personLimit (yuvarlanmış). */
+  /** Sigortanın bu kişiye karşı sorumlu olduğu tutar. */
+  insurerShare: number;
+  /** Bu sigortanın kişiye yaptığı ödemelerin güncellenmiş toplamı. */
+  paidAmount: number;
+  /** insurerShare − paidAmount (en az 0). */
+  claimableFromInsurer: number;
+  /** Eski sürüm alanı: insurerShare ile aynı. */
   responsibilityShare: number;
 }
 
 export interface TrafficDeathGarameResponsibilityGroup {
-  totalRemainingLoss: number;
   personLimit: number;
+  totalCompensation: number;
+  /** Toplam tazminat limiti aşıyor mu (aşmıyorsa sigorta zararın tamamından sorumlu). */
+  limitExceeded: boolean;
+  insurerInCase: boolean;
   shares: TrafficDeathGarameResponsibilityShareRow[];
 }
 

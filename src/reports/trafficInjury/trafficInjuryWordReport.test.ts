@@ -4,7 +4,7 @@ import { CALCULATION_SCHEMA_VERSION } from "../../calculations/types.js";
 import type { TrafficInjuryDraft } from "../../calculations/types.js";
 import {
   generateTrafficInjuryWordReport,
-  buildTrafficInjuryWordDocument,
+  buildTrafficInjuryReportBlocks,
   trafficInjuryReportFilename,
 } from "./trafficInjuryWordReport.js";
 import { formatMoney } from "./reportFormat.js";
@@ -61,7 +61,7 @@ describe("trafficInjuryWordReport", () => {
   it("builds document from motor result without recalculating", () => {
     const draft = sampleDraft();
     const result = calculateTrafficInjury(draft);
-    const doc = buildTrafficInjuryWordDocument(draft, result);
+    const doc = buildTrafficInjuryReportBlocks(draft, result);
     expect(doc).toBeTruthy();
     expect(formatMoney(result.totalDamageBeforeFault)).toMatch(/TL$/);
     expect(result.totalDamageBeforeFault).toBe(

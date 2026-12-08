@@ -14,7 +14,6 @@ import {
 } from "../trafficInjury/dateUtils.js";
 import { discountRawForKn, knRawForPeriod } from "../trafficInjury/knFormat.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
-import { isGarameEnabled } from "../trafficInjury/insuranceGarame.js";
 import { calculateTrafficDeathSupportPeriods } from "./supportPeriods/calculateSupportPeriods.js";
 import type { ShareEntry, SupportPeriod } from "./supportPeriods/types.js";
 import { resolveMarriageProbability } from "./marriageProbability.js";
@@ -30,13 +29,6 @@ import type {
   TrafficDeathProcessedClaimantRow,
 } from "./types.js";
 
-/** ZMTS/Kasko satırında garame seçiliyse dava dışı kişiler zarar kartına/toplama dahil edilir. */
-function isDeathGarameMode(draft: TrafficDeathDraft): boolean {
-  return (
-    (draft.zmtsPayments ?? []).some(isGarameEnabled) ||
-    (draft.cascoPayments ?? []).some(isGarameEnabled)
-  );
-}
 
 /**
  * Pay oranları tüm aile için hesaplanır; dava dışı kişiler normal hesapta
@@ -300,7 +292,21 @@ function accumulateClaimant(
   existing.totalLoss = roundMoney(existing.processedLoss + existing.futureLoss);
 }
 
+/**
+ * Garame (ZMTS/Kasko poliçe limitinin paylaştırılması) kendiliğinden çalışır:
+ * dava dışı hak sahipleri de dahil hesap yapılır ve garame bu hesaptan çıkarılır
+ * (dava dışı kişinin tazminatı ve limitten payı garame tablosunda yazılır).
+ * Hak sahibi zararları ve genel toplam ise yalnızca davacılarla hesaplanır.
+ */
 export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCalculationResult {
+  const withAll = calculateTrafficDeathPass(draft, true);
+  const hasOutOfCase = (withAll.claimantLosses ?? []).some((c) => c.claimantStatus === "OUT_OF_CASE");
+  if (!hasOutOfCase) return withAll;
+  const plaintiffsOnly = calculateTrafficDeathPass(draft, false);
+  return { ...plaintiffsOnly, garameResponsibilityShares: withAll.garameResponsibilityShares };
+}
+
+function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean): TrafficDeathCalculationResult {
   const warnings: string[] = [];
   const support = calculateTrafficDeathSupportPeriods(draft);
   if (support.errors.length > 0) {
@@ -404,7 +410,6 @@ export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCal
     }
   }
 
-  const garameMode = isDeathGarameMode(draft);
   const processedTotal = roundMoney(
     processedRows
       .filter((r) => includeClaimantInLawsuitLosses(r.claimantStatus, garameMode))

@@ -113,6 +113,16 @@ export interface InsurancePaymentBlock {
   updatedLine: string;
 }
 
+/** Garame: poliçe limitinin tazminat oranına göre paylaştırılması. */
+export interface GarameReport {
+  title: string;
+  intro: string;
+  grid: ReportGrid;
+  /** "Hesap nasıl yapıldı?" adımları. */
+  steps: string[];
+  lines: string[];
+}
+
 export interface MarriageReport {
   applied: boolean;
   message: string | null;
@@ -150,12 +160,14 @@ export interface TrafficDeathReportModel {
   educationExpenseNote: string | null;
   lossCalculation: ReportGrid;
   lossInsurance: ReportGrid;
+  garame: GarameReport[];
   otherItems: Array<[string, string]> | null;
   /** Diğer kalem yoksa bölüm numarası atlanmaz. */
   conclusionTitle: string;
   finals: ReportGrid;
   closing: string;
-  signatureLines: string[];
+  /** Sonuç: giriş cümlesi, numaralı kalemler ve kapanış. */
+  conclusionLines: string[];
 }
 
 function isPersonLife(value: unknown): value is PersonLifeProfile {
@@ -325,7 +337,7 @@ function positiveMoney(label: string, amount: number | null | undefined, target:
   target.push([label, formatMoney(amount)]);
 }
 
-export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx" | "pdf"): string {
+export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx" | "pdf" | "udf"): string {
   const raw = draft.common.internalFileName?.trim() || draft.deceased.fullName?.trim() || "hesap";
   const safe = raw
     .replace(/İ/g, "I")
@@ -463,18 +475,22 @@ export function buildTrafficDeathReportModel(
     ]);
   }
 
+  // Tek tablo: her dönem bir satır, her kişi bir sütun (ekrandaki pay tablosu gibi).
+  const shareColumns = [
+    "Süre",
+    ...result.columnKeys.map((column) => {
+      const personName = beneficiariesById.get(column.key)?.fullName?.trim();
+      return personName ? `${column.header} (${personName})` : column.header;
+    }),
+  ];
   const shareDistributionRows: string[][] = [];
   const sharePercentageRows: string[][] = [];
   for (const period of result.shareRatioPeriods) {
     const baseRange = `${formatDateIso(period.startDate)} – ${formatDateIso(period.endDate)}`;
     const periodText = period.label ?? period.note;
     const range = periodText ? `${baseRange} (${periodText})` : baseRange;
-    for (const column of result.columnKeys) {
-      const personName = beneficiariesById.get(column.key)?.fullName?.trim();
-      const label = personName ? `${column.header} (${personName})` : column.header;
-      shareDistributionRows.push([range, label, period.shares[column.key]?.trim() || "—"]);
-      sharePercentageRows.push([range, label, period.percentages[column.key]?.trim() || "—"]);
-    }
+    shareDistributionRows.push([range, ...result.columnKeys.map((c) => period.shares[c.key]?.trim() || "—")]);
+    sharePercentageRows.push([range, ...result.columnKeys.map((c) => period.percentages[c.key]?.trim() || "—")]);
   }
 
   const marriage = result.marriageProbability;
@@ -763,6 +779,75 @@ export function buildTrafficDeathReportModel(
   }
   positiveMoney("Peşin sermaye değeri (kusur sonrası mahsup)", result.psdDeductibleAfterFault, otherItems);
 
+  const ratio4 = (r: number) => r.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const garame: GarameReport[] = (["zmts", "casco"] as const).flatMap((kind) => {
+    const maybe = result.garameResponsibilityShares?.[kind];
+    if (!maybe || maybe.shares.length === 0) return [];
+    const group = maybe;
+    const company = kind === "zmts" ? "sigorta şirketi" : "kasko şirketi";
+    const exceeded = group.limitExceeded;
+    const columns = [
+      "Hak Sahibi",
+      "Tazminat",
+      ...(exceeded ? ["Oran"] : []),
+      "Sigortanın Sorumlu Olduğu",
+      "Yapılan Ödeme (güncel)",
+      "Sigortadan İstenebilecek",
+    ];
+    const sum = (pick: (r: (typeof group.shares)[number]) => number) =>
+      Math.round(group.shares.reduce((s, r) => s + pick(r), 0) * 100) / 100;
+    return [
+      {
+        title: kind === "zmts" ? "ZMTS Garame Hesabı" : "Kasko Garame Hesabı",
+        intro: exceeded
+          ? `Hak sahiplerinin toplam tazminatı ${formatMoney(group.totalCompensation)}, kişi başı poliçe limiti ${formatMoney(group.personLimit)} tutarını aştığından, ${company}nin sorumluluğu poliçe limiti ile sınırlı olarak her hak sahibinin tazminatının toplama oranına göre paylaştırılmıştır.`
+          : `Hak sahiplerinin toplam tazminatı ${formatMoney(group.totalCompensation)}, kişi başı poliçe limiti ${formatMoney(group.personLimit)} tutarını aşmadığından ${company} zararın tamamından sorumludur.`,
+        grid: {
+          columns,
+          rows: group.shares.map((r) => [
+            `${claimantLabel(r.claimantName, r.relationLabel)} · ${statusLabel(r.claimantStatus)}`,
+            formatMoney(r.compensation),
+            ...(exceeded ? [ratio4(r.garameRatio)] : []),
+            formatMoney(r.insurerShare),
+            formatMoney(r.paidAmount),
+            formatMoney(r.claimableFromInsurer),
+          ]),
+          footer: [
+            [
+              "TOPLAM",
+              formatMoney(sum((r) => r.compensation)),
+              ...(exceeded ? [ratio4(1)] : []),
+              formatMoney(sum((r) => r.insurerShare)),
+              formatMoney(sum((r) => r.paidAmount)),
+              formatMoney(sum((r) => r.claimableFromInsurer)),
+            ],
+          ],
+        },
+        steps: [
+          `1) Hak sahiplerinin tazminatları toplanır: ${group.shares.map((r) => moneyOperand(r.compensation)).join(" + ")} = ${formatMoney(group.totalCompensation)}`,
+          ...group.shares.flatMap((r) => {
+            const who = `${claimantLabel(r.claimantName, r.relationLabel)}${r.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : ""}`;
+            const last = `${exceeded ? 4 : 3}) Sigortadan istenebilecek = sorumlu olduğu − yapılan ödeme (yasal faizle hesap tarihine güncellenmiş): ${moneyOperand(r.insurerShare)} − ${moneyOperand(r.paidAmount)} = ${formatMoney(r.claimableFromInsurer)}`;
+            return exceeded
+              ? [
+                  who,
+                  `2) Oran = kendi tazminatı ÷ toplam tazminat: ${moneyOperand(r.compensation)} ÷ ${moneyOperand(group.totalCompensation)} = ${ratio4(r.garameRatio)}`,
+                  `3) Sigortanın sorumlu olduğu = poliçe limiti × kendi tazminatı ÷ toplam tazminat: ${moneyOperand(group.personLimit)} × ${moneyOperand(r.compensation)} ÷ ${moneyOperand(group.totalCompensation)} = ${formatMoney(r.insurerShare)}`,
+                  last,
+                ]
+              : [who, `2) Sigortanın sorumlu olduğu = kendi tazminatı: ${formatMoney(r.insurerShare)}`, last];
+          }),
+        ],
+        lines: group.shares.map((r) => {
+          const who = claimantLabel(r.claimantName, r.relationLabel);
+          const paid = r.paidAmount > 0 ? `; yapılan ödeme düşüldükten sonra ${company}nden istenebilecek tutar ${formatMoney(r.claimableFromInsurer)}` : "";
+          const others = group.insurerInCase ? " Zararın tamamından diğer davalılar müştereken ve müteselsilen sorumludur." : "";
+          return `${who} için hesaplanan zarar ${formatMoney(r.compensation)}; ${company}nin bu zarardan sorumlu olduğu tutar ${formatMoney(r.insurerShare)}${paid}.${others}`;
+        }),
+      },
+    ];
+  });
+
   const finalRows = result.claimantLosses.map((row) => [
     row.claimantName,
     row.relationLabel || "—",
@@ -781,6 +866,52 @@ export function buildTrafficDeathReportModel(
   if (result.deathExpenses.total > 0) {
     finalRows.push(["Ölüm ve cenaze giderleri", "—", "—", formatMoney(result.deathExpenses.total)]);
   }
+
+  // Sonuç: her kalem ayrı numaralı madde; toplam yazılmaz.
+  const conclusionItems: string[] = [];
+  const faultText = `müteveffa kusuru (${formatPercent(result.deceasedFaultRate)}) düşüldükten sonra`;
+  for (const row of result.claimantLosses) {
+    const relation = (row.relationLabel || "hak sahibi").toLocaleLowerCase("tr-TR");
+    const who = row.claimantStatus === "OUT_OF_CASE" ? `Dava dışı ${relation}` : `Davacı ${relation}`;
+    conclusionItems.push(
+      `${who} ${row.claimantName} için hesaplanan destekten yoksun kalma tazminatı ${formatMoney(row.lossAfterInsurancePayments ?? row.lossAfterMarriageProbability)},`
+    );
+  }
+  if (result.totalAfterCapitalValue != null) {
+    const appliedPsd =
+      Math.round(((result.totalAfterClaimantInsurance ?? 0) - result.totalAfterCapitalValue) * 100) / 100;
+    if (appliedPsd > 0) conclusionItems.push(`Hak sahibine bağlanmamış peşin sermaye değerinin mahsup edilen kısmı ${formatMoney(appliedPsd)},`);
+  } else if (result.priorPaymentsTotal > 0) {
+    conclusionItems.push(`Mahsup edilen önceki ödemeler ${formatMoney(result.priorPaymentsTotal)},`);
+  }
+  const expenseBlock = draft.deathExpenses;
+  const preDeathName = expenseBlock?.preDeathTreatmentName?.trim() || "Ölüm öncesi tedavi gideri";
+  const funeralName = expenseBlock?.funeralCostName?.trim() || "Cenaze gideri";
+  if (result.deathExpenses.preDeathTreatment > 0) {
+    conclusionItems.push(`${preDeathName}, ${faultText} ${formatMoney(result.deathExpenses.preDeathTreatment)},`);
+  }
+  if (result.deathExpenses.otherExpenses > 0) {
+    conclusionItems.push(`Diğer ölüm öncesi giderler, ${faultText} ${formatMoney(result.deathExpenses.otherExpenses)},`);
+  }
+  if (result.deathExpenses.funeralCost > 0) {
+    conclusionItems.push(`${funeralName}, ${faultText} ${formatMoney(result.deathExpenses.funeralCost)},`);
+  }
+  // Garame: sigorta şirketinden istenebilecek tutarlar en altta.
+  for (const kind of ["zmts", "casco"] as const) {
+    const group = result.garameResponsibilityShares?.[kind];
+    if (!group) continue;
+    const label = kind === "zmts" ? "ZMTS" : "Kasko";
+    const company = kind === "zmts" ? "sigorta şirketinden" : "kasko şirketinden";
+    const parts = group.shares
+      .filter((r) => r.claimantStatus !== "OUT_OF_CASE")
+      .map((r) => `${(r.relationLabel || "hak sahibi").toLocaleLowerCase("tr-TR")} ${r.claimantName} için ${formatMoney(r.claimableFromInsurer)}`);
+    if (parts.length > 0) conclusionItems.push(`${label} garame hesabına göre ${company} istenebilecek tutar: ${parts.join("; ")},`);
+  }
+  const conclusionLines = [
+    `${formatDateIso(draft.common.eventDate)} kaza tarihi ve ${calculationDate} hesap tarihi esas alınarak yukarıda açıklanan şekilde yapılan hesaplamaya göre;`,
+    ...conclusionItems.map((text, i) => `${i + 1}. ${text}`),
+    "olarak hesaplanmıştır.",
+  ];
 
   return {
     titleLines: [
@@ -805,11 +936,11 @@ export function buildTrafficDeathReportModel(
     },
     shareIntro: SHARE_INTRO,
     shareDistribution: {
-      columns: ["Dönem", "Hak Sahibi", "Pay"],
+      columns: shareColumns,
       rows: shareDistributionRows,
     },
     sharePercentages: {
-      columns: ["Dönem", "Hak Sahibi", "Yüzde"],
+      columns: shareColumns,
       rows: sharePercentageRows,
     },
     processed: buildProcessed(result.processedPeriods),
@@ -867,14 +998,14 @@ export function buildTrafficDeathReportModel(
         ],
       ],
     },
+    garame,
     otherItems: otherItems.length > 0 ? otherItems : null,
-    conclusionTitle: otherItems.length > 0 ? "12. SONUÇ VE KANAAT" : "11. SONUÇ VE KANAAT",
+    conclusionTitle: otherItems.length > 0 ? "12. SONUÇ" : "11. SONUÇ",
     finals: {
       columns: ["Hak Sahibi / Kalem", "Yakınlık", "Durumu", "Tutar"],
       rows: finalRows,
-      footer: [["GENEL TOPLAM", "", "", formatMoney(result.finalCompensation)]],
     },
-    closing: `Yukarıda açıklanan hesaplama esasları ve indirimler doğrultusunda, ${calculationDate} tarihi itibarıyla hesaplanan destekten yoksun kalma tazminatı tutarları yukarıdaki tabloda gösterilmiştir. Hesap, dosyada yer alan veriler ve uygulanan aktüeryal esaslar çerçevesinde düzenlenmiştir. Tutarların hüküm ve takdire bağlanması yargı merciine aittir.`,
-    signatureLines: ["Raporu düzenleyen", "Ad soyad:", "Unvan:", "Tarih:", "İmza:"],
+    conclusionLines,
+    closing: `Yukarıda açıklanan hesaplama esasları ve indirimler doğrultusunda, ${calculationDate} tarihi itibarıyla hak sahiplerinin destekten yoksun kalma tazminatı yukarıdaki tabloda gösterildiği şekilde hesaplanmıştır.`,
   };
 }

@@ -209,18 +209,28 @@ export function isTrafficDeathLiabilityComplete(draft: TrafficDeathDraft): boole
 }
 
 /** Pay motoru kusur toplamına bağlı değildir; eksik kusur adımı hesaplamayı engellemez. */
+/**
+ * Pay oranlarını yalnızca ilk adımların (müteveffa, gelir, hak sahipleri) hataları engeller.
+ * Sonraki adımlardaki eksikler (kusur, sigorta ödemeleri, giderler…) pay oranlarını etkilemez.
+ */
+const SUPPORT_PERIOD_FIELDS = [
+  "schemaVersion",
+  "calculationType",
+  "common",
+  "deceased",
+  "employmentStatus",
+  "accidentIncome",
+  "nonWorkingSelectedIncome",
+  "incomePeriods",
+  "beneficiaries",
+  "supportRelations",
+];
+
 export function blocksTrafficDeathSupportPeriods(result: CalculationValidateResponse): boolean {
-  const blockingMissing = result.missingSections.filter((section) => section !== "liability");
-  const blockingErrors = result.errors.filter((issue) => {
-    const field = issue.field;
-    return (
-      field !== "liability" &&
-      field !== "externalFaultRate" &&
-      field !== "deceasedFaultRate" &&
-      !field.startsWith("responsibleParties") &&
-      !field.startsWith("claimantFaultRates")
-    );
-  });
+  const blockingMissing = result.missingSections.filter((section) => section === "deceased" || section === "beneficiaries");
+  const blockingErrors = result.errors.filter((issue) =>
+    SUPPORT_PERIOD_FIELDS.some((p) => issue.field === p || issue.field.startsWith(`${p}.`) || issue.field.startsWith(`${p}[`))
+  );
   return blockingMissing.length > 0 || blockingErrors.length > 0;
 }
 

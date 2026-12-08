@@ -97,13 +97,13 @@ class PdfLayout {
     return out;
   }
 
-  rowHeight(cells: string[], colWidths: number[], font: string, size: number): number {
+  rowHeight(cells: string[], colWidths: number[], font: string, size: number, padY = CELL_PAD_Y): number {
     let max = 0;
     cells.forEach((value, index) => {
       const height = this.textHeight(value, font, size, Math.max(8, (colWidths[index] ?? 8) - CELL_PAD_X * 2));
       if (height > max) max = height;
     });
-    return max + CELL_PAD_Y * 2;
+    return max + padY * 2;
   }
 
   paintRow(
@@ -112,7 +112,8 @@ class PdfLayout {
     height: number,
     font: string,
     size: number,
-    aligns: Array<"left" | "right" | "center">
+    aligns: Array<"left" | "right" | "center">,
+    padY = CELL_PAD_Y
   ): void {
     const { doc } = this;
     const y = doc.y;
@@ -121,7 +122,7 @@ class PdfLayout {
       const width = colWidths[index] ?? 8;
       doc.lineWidth(0.5).strokeColor(RULE).rect(x, y, width, height).stroke();
       doc.font(font).fontSize(size).fillColor(TEXT);
-      doc.text(value || " ", x + CELL_PAD_X, y + CELL_PAD_Y, {
+      doc.text(value || " ", x + CELL_PAD_X, y + padY, {
         width: Math.max(8, width - CELL_PAD_X * 2),
         align: aligns[index] ?? "left",
         lineBreak: true,
@@ -136,12 +137,33 @@ class PdfLayout {
     this.doc.lineWidth(width).strokeColor(color).moveTo(this.left, y).lineTo(this.left + this.width, y).stroke();
   }
 
-  tableHeights(block: TableBlock): { header: number; rows: number[]; footers: number[] } {
+  /** Tek sayfada kalması istenen tablo için sığan en büyük yazı boyu ve satır boşluğu. */
+  fitTable(block: TableBlock): { size: number; padY: number } {
+    if (!block.keepTogether) return { size: SIZE.table, padY: CELL_PAD_Y };
+    const steps: Array<[number, number]> = [
+      [SIZE.table, CELL_PAD_Y],
+      [8, 2.5],
+      [7.5, 2],
+      [7, 1.6],
+      [6.5, 1.3],
+      [6, 1.1],
+    ];
+    const room = this.pageContentHeight - 40; // başlık için pay
+    for (const [size, padY] of steps) {
+      const h = this.tableHeights(block, size, padY);
+      const total = h.header + [...h.rows, ...h.footers].reduce((s, v) => s + v, 0);
+      if (total <= room) return { size, padY };
+    }
+    const last = steps[steps.length - 1]!;
+    return { size: last[0], padY: last[1] };
+  }
+
+  tableHeights(block: TableBlock, size = SIZE.table, padY = CELL_PAD_Y): { header: number; rows: number[]; footers: number[] } {
     const colWidths = this.columnWidths(block.weights);
     return {
-      header: this.rowHeight(block.grid.columns, colWidths, "bold", SIZE.table),
-      rows: block.grid.rows.map((row) => this.rowHeight(row, colWidths, "body", SIZE.table)),
-      footers: (block.grid.footer ?? []).map((row) => this.rowHeight(row, colWidths, "bold", SIZE.table)),
+      header: this.rowHeight(block.grid.columns, colWidths, "bold", size, padY),
+      rows: block.grid.rows.map((row) => this.rowHeight(row, colWidths, "body", size, padY)),
+      footers: (block.grid.footer ?? []).map((row) => this.rowHeight(row, colWidths, "bold", size, padY)),
     };
   }
 
@@ -167,12 +189,14 @@ class PdfLayout {
       case "caption":
         return this.textHeight(block.text, "bold", SIZE.caption) + 6;
       case "paragraph":
+        if (block.note) return this.textHeight(block.text, "body", SIZE.caption) + 16;
         return this.textHeight(block.text, block.bold ? "bold" : "body", block.formula ? SIZE.formula : SIZE.body) +
           (block.formula ? 2 : 6);
       case "kv":
         return this.kvHeights(block.rows).reduce((sum, value) => sum + value, 0) + TABLE_GAP;
       case "table": {
-        const heights = this.tableHeights(block);
+        const fit = this.fitTable(block);
+        const heights = this.tableHeights(block, fit.size, fit.padY);
         return heights.header + [...heights.rows, ...heights.footers].reduce((sum, value) => sum + value, 0) + TABLE_GAP;
       }
       case "signature":
@@ -199,7 +223,7 @@ class PdfLayout {
       }
       case "table": {
         const heights = this.tableHeights(block);
-        if (heights.rows.length + heights.footers.length <= KEEP_TOGETHER_ROWS) {
+        if (block.keepTogether || heights.rows.length + heights.footers.length <= KEEP_TOGETHER_ROWS) {
           return this.blockHeight(block) - TABLE_GAP;
         }
         return heights.header + (heights.rows[0] ?? 0);
@@ -217,19 +241,20 @@ class PdfLayout {
 function drawTable(doc: PdfDoc, layout: PdfLayout, block: TableBlock): void {
   const { grid } = block;
   const colWidths = layout.columnWidths(block.weights);
-  const heights = layout.tableHeights(block);
+  const fit = layout.fitTable(block);
+  const heights = layout.tableHeights(block, fit.size, fit.padY);
   const footers = grid.footer ?? [];
   const footersHeight = heights.footers.reduce((sum, value) => sum + value, 0);
   const aligns = grid.columns.map((_, index) => (index >= block.alignRightFrom ? "right" : "left")) as Array<
     "left" | "right"
   >;
-  if (grid.rows.length + footers.length <= KEEP_TOGETHER_ROWS) {
+  if (block.keepTogether || grid.rows.length + footers.length <= KEEP_TOGETHER_ROWS) {
     layout.ensure(layout.blockHeight(block) - TABLE_GAP);
   } else {
     layout.ensure(heights.header + (heights.rows[0] ?? 0));
   }
   const drawHeader = () => {
-    layout.paintRow(grid.columns, colWidths, heights.header, "bold", SIZE.table, grid.columns.map(() => "center"));
+    layout.paintRow(grid.columns, colWidths, heights.header, "bold", fit.size, grid.columns.map(() => "center"), fit.padY);
     layout.rule(doc.y, 1, "#333333");
   };
   drawHeader();
@@ -240,7 +265,7 @@ function drawTable(doc: PdfDoc, layout: PdfLayout, block: TableBlock): void {
       layout.newPage();
       drawHeader();
     }
-    layout.paintRow(row, colWidths, height, "body", SIZE.table, aligns);
+    layout.paintRow(row, colWidths, height, "body", fit.size, aligns, fit.padY);
   });
   footers.forEach((row, index) => {
     const height = heights.footers[index] ?? 0;
@@ -249,7 +274,7 @@ function drawTable(doc: PdfDoc, layout: PdfLayout, block: TableBlock): void {
       drawHeader();
     }
     const top = doc.y;
-    layout.paintRow(row, colWidths, height, "bold", SIZE.table, aligns);
+    layout.paintRow(row, colWidths, height, "bold", fit.size, aligns, fit.padY);
     if (index === 0) layout.rule(top, 1.2, "#000000");
   });
   doc.y += TABLE_GAP;
@@ -270,8 +295,8 @@ function drawKv(doc: PdfDoc, layout: PdfLayout, rows: Array<[string, string]>): 
 /** İsteyen rapor için paragraflar iki yana yaslanır (render süresince geçerli). */
 let justifyParagraphs = false;
 
-function drawText(doc: PdfDoc, layout: PdfLayout, text: string, font: string, size: number, after: number, justify = false): void {
-  doc.font(font).fontSize(size).fillColor(TEXT);
+function drawText(doc: PdfDoc, layout: PdfLayout, text: string, font: string, size: number, after: number, justify = false, color = TEXT): void {
+  doc.font(font).fontSize(size).fillColor(color);
   doc.text(text, layout.left, doc.y, { width: layout.width, align: justify ? "justify" : "left" });
   doc.y += after;
   doc.x = layout.left;
@@ -313,6 +338,11 @@ function drawBlocks(doc: PdfDoc, layout: PdfLayout, blocks: ReportBlock[]): void
         return;
       case "paragraph":
         layout.ensure(layout.blockHeight(block));
+        if (block.note) {
+          doc.y += 10;
+          drawText(doc, layout, block.text, "body", SIZE.caption, 6, justifyParagraphs, "#666666");
+          return;
+        }
         drawText(
           doc,
           layout,

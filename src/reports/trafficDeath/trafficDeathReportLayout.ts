@@ -10,6 +10,8 @@ export interface TableBlock {
   /** Bu indeksten itibaren sütunlar sağa hizalanır. */
   alignRightFrom: number;
   weights: number[];
+  /** Tablo hiç bölünmeden tek sayfada gösterilir; sığmazsa yazı küçültülür. */
+  keepTogether?: boolean;
 }
 
 export type ReportBlock =
@@ -17,7 +19,7 @@ export type ReportBlock =
   | { kind: "heading"; text: string }
   | { kind: "subheading"; text: string }
   | { kind: "caption"; text: string }
-  | { kind: "paragraph"; text: string; bold?: boolean; formula?: boolean }
+  | { kind: "paragraph"; text: string; bold?: boolean; formula?: boolean; note?: boolean }
   | { kind: "kv"; rows: Array<[string, string]> }
   | TableBlock
   /** Sayfaya sığıyorsa bölünmeden aynı sayfada tutulur. */
@@ -26,6 +28,10 @@ export type ReportBlock =
 
 /** Bu satır sayısına kadar tablolar bölünmez; daha uzun tablolarda başlık tekrar eder. */
 export const KEEP_TOGETHER_ROWS = 14;
+
+/** Tüm raporların ve sonuç ekranlarının altındaki sorumluluk cümlesi. */
+export const RESPONSIBILITY_NOTE =
+  "Bu yazılım, uzman meslek mensuplarına yönelik bir hesaplama aracı olup hesaplama sonuçlarının kontrolü, değerlendirilmesi ve kullanımından doğan hukuki ve mesleki sorumluluk kullanıcıya aittir.";
 
 const NO_RIGHT = 99;
 
@@ -64,9 +70,9 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     { kind: "heading", text: "5. PAYLAŞTIRMA ESASLARI" },
     { kind: "paragraph", text: model.shareIntro },
     { kind: "subheading", text: "A) Pay Dağılımı" },
-    table(model.shareDistribution, NO_RIGHT, [1.4, 1.6, 0.8]),
+    table(model.shareDistribution, 1, [1.8, ...model.shareDistribution.columns.slice(1).map(() => 1)]),
     { kind: "subheading", text: "B) Yüzdesel Pay Dağılımı" },
-    table(model.sharePercentages, NO_RIGHT, [1.4, 1.6, 0.8])
+    table(model.sharePercentages, 1, [1.8, ...model.sharePercentages.columns.slice(1).map(() => 1)])
   );
 
   push({ kind: "heading", text: "6. İŞLEMİŞ DÖNEM HESABI" });
@@ -85,7 +91,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
   if (model.future) {
     push(
       { kind: "subheading", text: "7.1 İşleyecek Dönem Hesap Cetveli" },
-      table(model.future.income, 1, [2.1, 0.6, 1.1, 1.1, 1.05, 1.3]),
+      { ...table(model.future.income, 1, [2.1, 0.6, 1.1, 1.1, 1.05, 1.3]), keepTogether: true },
       { kind: "subheading", text: "7.2 İşleyecek Dönem Hak Sahibi Dağılımı" },
       table(model.future.distribution, 2, [2.1, 1.9, 0.9, 1.25])
     );
@@ -210,6 +216,21 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     table(model.lossInsurance, 1, [1.6, 1, 1, 1, 1.1])
   );
 
+  model.garame.forEach((g, i) => {
+    const hasRatio = g.grid.columns.length === 6;
+    push({
+      kind: "group",
+      blocks: [
+        { kind: "subheading", text: `10.${3 + i} ${g.title}` },
+        { kind: "paragraph", text: g.intro },
+        table(g.grid, 1, hasRatio ? [1.6, 1, 0.6, 1, 1, 1] : [1.6, 1, 1, 1, 1]),
+        { kind: "paragraph", text: "Hesap nasıl yapıldı?", bold: true },
+        ...g.steps.map((text) => ({ kind: "paragraph" as const, text, formula: true })),
+        ...g.lines.map((text) => ({ kind: "paragraph" as const, text })),
+      ],
+    });
+  });
+
   if (model.otherItems) {
     push({ kind: "heading", text: "11. DİĞER HESAP KALEMLERİ" }, { kind: "kv", rows: model.otherItems });
   }
@@ -219,9 +240,8 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     {
       kind: "group",
       blocks: [
-        table(model.finals, 3, [1.6, 0.8, 0.8, 1.2]),
-        { kind: "paragraph", text: model.closing },
-        { kind: "signature", lines: model.signatureLines },
+        ...model.conclusionLines.map((text) => ({ kind: "paragraph" as const, text })),
+        { kind: "paragraph", text: RESPONSIBILITY_NOTE, note: true },
       ],
     }
   );

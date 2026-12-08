@@ -4,7 +4,7 @@
  * 2. yöntem (TÜFE ve Yİ-ÜFE tek kalem) bölümleri, özet tabloları ve sonuç.
  * Tasarım, ölüm raporunun Word/PDF çizicilerini kullanır.
  */
-import type { ReportBlock } from "../trafficDeath/trafficDeathReportLayout.js";
+import { RESPONSIBILITY_NOTE, type ReportBlock } from "../trafficDeath/trafficDeathReportLayout.js";
 import { renderReportBlocksToDocx } from "../trafficDeath/trafficDeathWordReport.js";
 import { renderReportBlocksToPdf } from "../trafficDeath/trafficDeathPdfReport.js";
 import { renderReportBlocksToUdf } from "../udf/udfReport.js";
@@ -276,11 +276,7 @@ export function buildDenklestiriciReportBlocks(result: DenklestiriciResult, meta
     ],
   });
   blocks.push({ kind: "paragraph", text: "olarak hesaplanmıştır." });
-  blocks.push({
-    kind: "paragraph",
-    text:
-      "Uyarı: Bu hesaplama, kullanıcı tarafından girilen bilgiler ile T.C. Merkez Bankası, TÜİK ve Çalışma ve Sosyal Güvenlik Bakanlığı verileri esas alınarak program tarafından yapılmıştır. Girilen bilgilerin doğruluğunun kontrolü ve hesaplamanın kullanılmasından doğan her türlü hukuki sorumluluk kullanıcıya aittir.",
-  });
+  blocks.push({ kind: "paragraph", text: RESPONSIBILITY_NOTE, note: true });
   return blocks;
 }
 

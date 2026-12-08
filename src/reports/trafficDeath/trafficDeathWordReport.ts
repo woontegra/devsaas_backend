@@ -109,14 +109,14 @@ let justifyParagraphs = false;
 
 function para(
   text: string,
-  opts?: { bold?: boolean; size?: number; after?: number; before?: number; center?: boolean; keepNext?: boolean; justify?: boolean }
+  opts?: { bold?: boolean; size?: number; after?: number; before?: number; center?: boolean; keepNext?: boolean; justify?: boolean; note?: boolean }
 ) {
   return new Paragraph({
     keepNext: opts?.keepNext,
     keepLines: true,
     alignment: opts?.center ? AlignmentType.CENTER : opts?.justify ? AlignmentType.JUSTIFIED : AlignmentType.LEFT,
     spacing: { before: opts?.before ?? 0, after: opts?.after ?? 100 },
-    children: [new TextRun({ text, bold: opts?.bold, size: opts?.size ?? SIZE.body, color: TEXT })],
+    children: [new TextRun({ text, bold: opts?.bold, italics: opts?.note, size: opts?.size ?? SIZE.body, color: opts?.note ? "666666" : TEXT })],
   });
 }
 
@@ -158,7 +158,7 @@ function widths(total: number, weights: number[]): number[] {
 
 type RowRole = "header" | "body" | "total" | "firstTotal";
 
-function cell(text: string, width: number, role: RowRole, align: string, size: number, keepNext: boolean) {
+function cell(text: string, width: number, role: RowRole, align: string, size: number, keepNext: boolean, padV = 30) {
   const bold = role !== "body";
   const borders =
     role === "header"
@@ -169,7 +169,7 @@ function cell(text: string, width: number, role: RowRole, align: string, size: n
   return new TableCell({
     width: { size: width, type: WidthType.DXA },
     verticalAlign: VerticalAlign.CENTER,
-    margins: { top: 30, bottom: 30, left: 60, right: 60 },
+    margins: { top: padV, bottom: padV, left: 60, right: 60 },
     borders,
     children: [
       new Paragraph({
@@ -190,14 +190,25 @@ function gridTable(block: TableBlock, mode: "chain" | "auto"): any {
   const colWidths = widths(CONTENT_WIDTH, block.weights);
   const footers = grid.footer ?? [];
   const totalRows = grid.rows.length + footers.length;
-  const small = totalRows <= KEEP_TOGETHER_ROWS;
+  const small = totalRows <= KEEP_TOGETHER_ROWS || block.keepTogether === true;
+  // Tek sayfada kalması istenen uzun tabloda yazı küçültülür.
+  const size = !block.keepTogether
+    ? SIZE.table
+    : totalRows <= 38
+      ? SIZE.table
+      : totalRows <= 48
+        ? 14
+        : totalRows <= 58
+          ? 12
+          : 11;
+  const padV = block.keepTogether && totalRows > 38 ? 10 : 30;
   const alignOf = (index: number) => (index >= block.alignRightFrom ? AlignmentType.RIGHT : AlignmentType.LEFT);
 
   const header = new TableRow({
     tableHeader: true,
     cantSplit: true,
     children: grid.columns.map((label, index) =>
-      cell(label, colWidths[index] ?? 100, "header", AlignmentType.CENTER, SIZE.table, true)
+      cell(label, colWidths[index] ?? 100, "header", AlignmentType.CENTER, size, true, padV)
     ),
   });
   const body = grid.rows.map((row, rowIndex) => {
@@ -208,7 +219,7 @@ function gridTable(block: TableBlock, mode: "chain" | "auto"): any {
     return new TableRow({
       cantSplit: true,
       children: row.map((value, index) =>
-        cell(value, colWidths[index] ?? 100, "body", alignOf(index), SIZE.table, keepNext)
+        cell(value, colWidths[index] ?? 100, "body", alignOf(index), size, keepNext, padV)
       ),
     });
   });
@@ -217,7 +228,7 @@ function gridTable(block: TableBlock, mode: "chain" | "auto"): any {
     return new TableRow({
       cantSplit: true,
       children: row.map((value, index) =>
-        cell(value, colWidths[index] ?? 100, footerIndex === 0 ? "firstTotal" : "total", alignOf(index), SIZE.table, keepNext)
+        cell(value, colWidths[index] ?? 100, footerIndex === 0 ? "firstTotal" : "total", alignOf(index), size, keepNext, padV)
       ),
     });
   });
@@ -297,9 +308,10 @@ function renderBlock(block: ReportBlock, chain: boolean, out: any[]): void {
       out.push(
         para(block.text, {
           bold: block.bold,
-          size: block.formula ? SIZE.formula : SIZE.body,
+          size: block.note ? SIZE.footer : block.formula ? SIZE.formula : SIZE.body,
           after: block.formula ? 20 : 100,
-          before: 0,
+          before: block.note ? 160 : 0,
+          note: block.note,
           keepNext: chain,
           justify: justifyParagraphs,
         })

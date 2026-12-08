@@ -49,10 +49,15 @@ function isHalfStepPercent(value: number): boolean {
   );
 }
 
-/** Pay birimlerinden bilirkişi raporu yüzdeleri — toplam budget (varsayılan 100) */
+/**
+ * Pay birimlerinden bilirkişi raporu yüzdeleri — toplam budget (varsayılan 100).
+ * Tam sayıya yuvarlamada artan puan önce `lastKeys` dışındakilere verilir
+ * (Yargıtay uygulaması: 1/6 → anne-baba %16, destek ve eş %34).
+ */
 export function normalizeReportPercentagesFromUnits(
   items: Array<{ key: string; units: number }>,
-  budget = 100
+  budget = 100,
+  lastKeys: ReadonlySet<string> = new Set()
 ): Record<string, number> {
   if (items.length === 0 || budget <= 0) return {};
 
@@ -93,7 +98,8 @@ export function normalizeReportPercentagesFromUnits(
   });
 
   let remainder = integerBudget - floors.reduce((sum, entry) => sum + entry.floor, 0);
-  floors.sort((a, b) => b.frac - a.frac || a.key.localeCompare(b.key));
+  const group = (e: { key: string; frac: number }) => (e.frac <= 1e-9 ? 2 : lastKeys.has(e.key) ? 1 : 0);
+  floors.sort((a, b) => group(a) - group(b) || b.frac - a.frac || a.key.localeCompare(b.key));
   for (let i = 0; i < remainder; i++) {
     floors[i % floors.length]!.floor += 1;
   }
@@ -343,7 +349,12 @@ export function buildShareEntriesFromCarry(carry: ShareCarry): Record<string, Sh
     const w = weights.get(f.key) ?? rat(0);
     return (w.n * lcd) / w.d;
   };
-  const percentages = normalizeReportPercentagesFromUnits(factors.map((f) => ({ key: f.key, units: numer(f) })));
+  const parentKeys = new Set(factors.filter((f) => isParentKind(f.kind)).map((f) => f.key));
+  const percentages = normalizeReportPercentagesFromUnits(
+    factors.map((f) => ({ key: f.key, units: numer(f) })),
+    100,
+    parentKeys
+  );
   const entries: Record<string, ShareEntry> = {};
   for (const f of factors) {
     const transferredUnits = transfers.get(f.key) ?? 0;

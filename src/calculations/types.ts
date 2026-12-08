@@ -299,6 +299,8 @@ export interface DeathExpenseBlock {
   preDeathTreatment?: number;
   /** Kullanıcı düzenleyebilir; yoksa varsayılan “Ölüm öncesi tedavi gideri”. */
   preDeathTreatmentName?: string;
+  /** Cenaze gideri satırının adı (değiştirilebilir) */
+  funeralCostName?: string;
   preDeathIncomeLossNotes?: string;
   funeralCost?: number;
   transportCost?: number;
@@ -539,6 +541,10 @@ export interface TrafficDeathDraft extends DraftBase {
   zmtsPayments?: InsurancePaymentRecord[];
   /** Kasko ödemeleri. Eski kayıtlarda yoktur. */
   cascoPayments?: InsurancePaymentRecord[];
+  /** ZMTS poliçe limiti ve garame ayarı. */
+  zmtsGarame?: DeathGarameSettings;
+  /** Kasko poliçe limiti ve garame ayarı. */
+  cascoGarame?: DeathGarameSettings;
   marriageProbabilityDeduction?: MarriageProbabilityDeductionState;
   educationExpenseDeduction?: EducationExpenseDeductionState;
 }
@@ -608,4 +614,18 @@ export interface CalculationValidateResponse {
   completedSections: DraftSection[];
   missingSections: DraftSection[];
   message: string;
+}
+
+/** Poliçe limiti ve garame ayarı (ölüm). */
+export interface DeathGarameSettings {
+  /** Davada bu sigorta şirketi davalı mı? Varsayılan: evet. */
+  insurerInCase?: boolean;
+  /** Sigorta şirketi davada yokken yine de garame hesabı yapılsın mı? */
+  forceGarame?: boolean;
+  /** ZMTS: limit hangi tarihe göre otomatik gelsin. Varsayılan: kaza tarihi. */
+  limitBasis?: "ACCIDENT" | "CALCULATION";
+  /** Kişi başı (vefat) limit; boşsa ZMTS için tarihe göre otomatik. */
+  personLimit?: number;
+  /** Limit elle değiştirildiyse otomatik güncellenmez. */
+  personLimitManual?: boolean;
 }
