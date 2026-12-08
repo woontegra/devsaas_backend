@@ -140,5 +140,8 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
     })),
     zmtsPayments: normalizeInsurancePayments(draft.zmtsPayments ?? []),
     cascoPayments: normalizeInsurancePayments(draft.cascoPayments ?? []),
+    ...((draft.workInsurerPayments ?? []).length > 0
+      ? { workInsurerPayments: normalizeInsurancePayments(draft.workInsurerPayments ?? []) }
+      : {}),
   };
 }

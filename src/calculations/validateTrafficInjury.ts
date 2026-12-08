@@ -46,6 +46,7 @@ const VALID_DEFENDANT_TYPES = new Set<DefendantType>([
   "CASCO_INSURER",
   "EMPLOYER",
   "SUBCONTRACTOR",
+  "EMPLOYER_REPRESENTATIVE",
   "WORK_ACCIDENT_INSURER",
 ]);
 
@@ -251,7 +252,7 @@ export function validateInsurancePayments(
   errors: ValidationIssue[],
   warnings: ValidationIssue[],
   rows: InsurancePaymentRecord[],
-  fieldPrefix: "zmtsPayments" | "cascoPayments",
+  fieldPrefix: "zmtsPayments" | "cascoPayments" | "workInsurerPayments",
   expectedType: DefendantType,
   defendants: DefendantParty[]
 ): void {
@@ -487,6 +488,7 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
   validateCapitalValueDocuments(errors, draft.sosyalYardimOdenekleri, "sosyalYardimOdenekleri");
   validateInsurancePayments(errors, warnings, draft.zmtsPayments ?? [], "zmtsPayments", ZMTS_DEFENDANT_TYPE, defendants);
   validateInsurancePayments(errors, warnings, draft.cascoPayments ?? [], "cascoPayments", CASCO_DEFENDANT_TYPE, defendants);
+  validateInsurancePayments(errors, warnings, draft.workInsurerPayments ?? [], "workInsurerPayments", "WORK_ACCIDENT_INSURER", defendants);
 
   const completed: string[] = [];
   const missing: string[] = [];
@@ -527,7 +529,7 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
     ],
     [
       "lifeExpectancy",
-      ["passivePhaseAge", "capitalValueDocuments", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments"],
+      ["passivePhaseAge", "capitalValueDocuments", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments", "workInsurerPayments"],
       () => lifeExpComplete,
     ],
   ];

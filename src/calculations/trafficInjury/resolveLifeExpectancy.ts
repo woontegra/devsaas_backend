@@ -3,7 +3,13 @@ import { addYearsToIso } from "./dateUtils.js";
 import { resolvePersonLifeExpectancy } from "../shared/resolvePersonLifeExpectancy.js";
 import type { LifeExpectancyInfo } from "./types.js";
 
-const DEFAULT_PASSIVE_PHASE_AGE = 60;
+/**
+ * Pasif dönem başlangıç yaşı önerisi: iş kazasında kadın 55, diğer durumlarda 60.
+ * Kullanıcı yaşı ayrıca girdiyse o kullanılır.
+ */
+export function suggestedPassivePhaseAge(calculationType: string | undefined, gender: "male" | "female" | null | undefined): number {
+  return (calculationType === "WORK_INJURY" || calculationType === "WORK_DEATH") && gender === "female" ? 55 : 60;
+}
 
 function plaintiffGenderToTrh(gender: TrafficInjuryDraft["parties"]["plaintiff"]["gender"]): "male" | "female" {
   return gender === "FEMALE" ? "female" : "male";
@@ -12,8 +18,8 @@ function plaintiffGenderToTrh(gender: TrafficInjuryDraft["parties"]["plaintiff"]
 export function resolveLifeExpectancy(draft: TrafficInjuryDraft): LifeExpectancyInfo {
   const birthDate = draft.parties.plaintiff.birthDate;
   const eventDate = draft.common.eventDate;
-  const passiveAge = draft.passivePhaseAge ?? DEFAULT_PASSIVE_PHASE_AGE;
   const gender = plaintiffGenderToTrh(draft.parties.plaintiff.gender);
+  const passiveAge = draft.passivePhaseAge ?? suggestedPassivePhaseAge(draft.calculationType, gender);
 
   const resolved = resolvePersonLifeExpectancy(birthDate, eventDate, gender);
   const ageYears = resolved?.completedAgeYears ?? null;

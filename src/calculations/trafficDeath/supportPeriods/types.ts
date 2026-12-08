@@ -102,6 +102,8 @@ export interface ParsedSupportContext {
   hasRealSpouse: boolean;
   generateProbableFamily: boolean;
   probableFamily: ProbableFamilyPlan | null;
+  /** Eş çıktıktan sonra doğacak farazi çocuk yoksa da muhtemel eş girsin mi (seçimlik). */
+  probableSpouseAfterExit: boolean;
   /** Askerlik başlangıcı (dahil) — yalnız askerliğini yapmamış erkek müteveffa. */
   militaryStartDate: string | null;
   /** Askerlik bitişinden sonraki ilk gün (hariç sınır). */

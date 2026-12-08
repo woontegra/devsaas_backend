@@ -178,6 +178,7 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     insuranceDeductions: {
       zmts: insurance.zmts,
       casco: insurance.casco,
+      work: insurance.work,
     },
     finalCompensationAfterInsurance,
     permanentAfterPSD,

@@ -63,7 +63,7 @@ function garamePersonHasContent(row: {
 function validateDeathGaramePeople(
   errors: ValidationIssue[],
   rows: NonNullable<TrafficDeathDraft["zmtsPayments"]>,
-  fieldPrefix: "zmtsPayments" | "cascoPayments",
+  fieldPrefix: "zmtsPayments" | "cascoPayments" | "workInsurerPayments",
   known: Set<string>,
   calculationDate: string | undefined
 ): void {
@@ -114,9 +114,10 @@ function validateDeathZmtsClaimants(errors: ValidationIssue[], draft: TrafficDea
   const calculationDate = draft.common?.calculationDate;
   validateDeathGaramePeople(errors, draft.zmtsPayments ?? [], "zmtsPayments", known, calculationDate);
   validateDeathGaramePeople(errors, draft.cascoPayments ?? [], "cascoPayments", known, calculationDate);
+  validateDeathGaramePeople(errors, draft.workInsurerPayments ?? [], "workInsurerPayments", known, calculationDate);
   const checkParentClaimant = (
     rows: NonNullable<TrafficDeathDraft["zmtsPayments"]>,
-    fieldPrefix: "zmtsPayments" | "cascoPayments"
+    fieldPrefix: "zmtsPayments" | "cascoPayments" | "workInsurerPayments"
   ) => {
     rows.forEach((row, i) => {
       if (row.garameEnabled === true) return;
@@ -144,6 +145,7 @@ function validateDeathZmtsClaimants(errors: ValidationIssue[], draft: TrafficDea
   };
   checkParentClaimant(draft.zmtsPayments ?? [], "zmtsPayments");
   checkParentClaimant(draft.cascoPayments ?? [], "cascoPayments");
+  checkParentClaimant(draft.workInsurerPayments ?? [], "workInsurerPayments");
 }
 
 function validateTrafficDeathFaultRates(
@@ -392,7 +394,14 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
     []
   );
   validateInsurancePayments(errors, warnings, draft.cascoPayments ?? [], "cascoPayments", "CASCO_INSURER", []);
+  validateInsurancePayments(errors, warnings, draft.workInsurerPayments ?? [], "workInsurerPayments", "WORK_ACCIDENT_INSURER", []);
   validateDeathZmtsClaimants(errors, draft);
+  if (draft.passivePhaseAge !== undefined && draft.passivePhaseAge !== null) {
+    const age = draft.passivePhaseAge as unknown;
+    if (typeof age !== "number" || !Number.isInteger(age) || age < 1 || age > 99) {
+      pushError(errors, "passivePhaseAge", "OUT_OF_RANGE", "Pasif dönem başlangıç yaşı 1–99 arasında tam sayı olmalıdır.");
+    }
+  }
 
   const childCount = draft.marriageProbabilityDeduction?.under18ChildCount;
   if (
@@ -449,7 +458,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
     ["deathExpenses", ["deathExpenses"], () => true],
     [
       "priorPayments",
-      ["priorPayments", "capitalValueDocuments", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments"],
+      ["priorPayments", "capitalValueDocuments", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments", "workInsurerPayments"],
       () => true,
     ],
   ];

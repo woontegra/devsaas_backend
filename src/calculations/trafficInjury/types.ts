@@ -122,6 +122,8 @@ export interface InsuranceDeductionGroup {
 export interface InsuranceDeductions {
   zmts: InsuranceDeductionGroup;
   casco: InsuranceDeductionGroup;
+  /** İş kazası sigortası ödemeleri (eski sonuçlarda yoktur) */
+  work?: InsuranceDeductionGroup;
 }
 
 /** Garame / sigorta mahsup aşaması için hazır bağlantı alanları */
@@ -140,7 +142,7 @@ export interface InsuranceClaimContext {
   /** garameEnabled=true kayıtların faizli mahsup tutarları — garame motoru için */
   garameInterestContext: Array<{
     paymentId: string;
-    kind: "zmts" | "casco";
+    kind: "zmts" | "casco" | "work";
     principalPlusInterest: number;
   }>;
 }

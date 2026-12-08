@@ -46,6 +46,8 @@ export interface TrafficDeathFutureClaimantRow {
   periodDamage: number;
   periodKind: "future_support";
   periodIndex: number;
+  /** Müteveffanın aktif/pasif dönemi (yalnız gösterim; hesap aynıdır). */
+  phase?: "ACTIVE" | "PASSIVE";
 }
 
 export interface TrafficDeathClaimantLoss {
@@ -73,6 +75,8 @@ export interface TrafficDeathClaimantLoss {
   updatedZmtsPaymentAmount?: number;
   /** Kasko ana para + ödeme tarihinden hesap tarihine yasal faiz. */
   updatedCascoPaymentAmount?: number;
+  /** İş kazası sigortası ödemelerinin güncellenmiş toplamı */
+  updatedWorkPaymentAmount?: number;
   /** Bu hak sahibine bağlanan peşin sermaye değeri (brüt). */
   capitalValueAmount?: number;
   /** PSD'nin müteveffa kusuru düşüldükten sonra bu kişinin zararından mahsup edilen kısmı. */
@@ -83,6 +87,7 @@ export interface TrafficDeathClaimantLoss {
   lossAfterInsurancePayments?: number;
   zmtsPaymentDetails?: ClaimantUpdatedPaymentDetail[];
   cascoPaymentDetails?: ClaimantUpdatedPaymentDetail[];
+  workPaymentDetails?: ClaimantUpdatedPaymentDetail[];
 }
 
 /** Garame: poliçe limitinin hak sahiplerinin tazminat oranına göre paylaştırılması. */
@@ -118,6 +123,8 @@ export interface TrafficDeathGarameResponsibilityGroup {
 export interface TrafficDeathGarameResponsibilityShares {
   zmts: TrafficDeathGarameResponsibilityGroup | null;
   casco: TrafficDeathGarameResponsibilityGroup | null;
+  /** İş kazası sigortası garamesi (eski sonuçlarda yoktur) */
+  work?: TrafficDeathGarameResponsibilityGroup | null;
 }
 
 /** Eğitim / yetiştirme gideri — ebeveyn (anne/baba) satırı. */
@@ -226,6 +233,9 @@ export interface TrafficDeathCalculationResult {
   resolvedIncome: TrafficDeathResolvedIncome;
   dailyNetIncome: number;
   personLives: unknown[];
+  /** Pasif dönem başlangıç yaşı ve tarihi (yalnız gösterim). */
+  passivePhaseAge?: number;
+  passivePhaseStartDate?: string | null;
   shareRatioPeriods: Array<{
     startDate: string;
     endDate: string;
@@ -256,6 +266,7 @@ export interface TrafficDeathCalculationResult {
   updatedZmtsPaymentTotal?: number;
   /** Görünen hak sahiplerinin Kasko güncel ödeme toplamı. */
   updatedCascoPaymentTotal?: number;
+  updatedWorkPaymentTotal?: number;
   /** Hak sahibi bazlı sigorta/kasko mahsubu sonrası destek zararı toplamı. */
   totalAfterClaimantInsurance?: number;
   marriageProbability?: import("./marriageProbability.js").MarriageProbabilityResolution;

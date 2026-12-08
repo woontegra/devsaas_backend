@@ -11,6 +11,7 @@ import {
 import type { ParsedSupportContext, ProbableFamilyPlan } from "./types.js";
 import type { PersonLifeProfile } from "./personLifeTypes.js";
 import { resolveTrafficDeathPersonLives } from "./resolvePersonLives.js";
+import { spouseReplacement } from "./timeline.js";
 
 export { childSupportExitDate } from "./childSupportDates.js";
 
@@ -192,9 +193,11 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
     }
   }
 
-  const spouse = draft.beneficiaries.find(
-    (b) => b.relation === "spouse" && resolveBeneficiaryClaimantStatus(b) === "PLAINTIFF"
-  );
+  // Eş davacı da olsa dava dışı da olsa pay ve destek süresi kurallarına aynı şekilde girer.
+  const spouse =
+    draft.beneficiaries.find(
+      (b) => b.relation === "spouse" && resolveBeneficiaryClaimantStatus(b) === "PLAINTIFF"
+    ) ?? draft.beneficiaries.find((b) => b.relation === "spouse");
   if (spouse?.remarried === true && !isValidIsoDateOnly(spouse.remarriageDate)) {
     errors.push("Eş için yeniden evlenme tarihi zorunludur.");
   }
@@ -287,6 +290,7 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
       hasRealSpouse,
       generateProbableFamily,
       probableFamily,
+      probableSpouseAfterExit: draft.deceasedFamilyInfo?.probableSpouseAfterExit === true,
       militaryStartDate,
       militaryEndExclusive,
       militaryDurationMonths,
@@ -315,6 +319,7 @@ export function buildFactorRegistry(ctx: ParsedSupportContext): Map<string, { ki
   if (ctx.realMother) map.set(ctx.realMother.key, { kind: "REAL_MOTHER", label: "ANNE" });
   if (ctx.realFather) map.set(ctx.realFather.key, { kind: "REAL_FATHER", label: "BABA" });
   const plan = ctx.probableFamily;
+  if (spouseReplacement(ctx)) map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
   if (plan) {
     if (plan.marriage) map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
     if (plan.childKeys.includes(PROBABLE_CHILD_1_KEY)) {

@@ -48,6 +48,7 @@ const DEFENDANT_LABELS: Record<DefendantType, string> = {
   CASCO_INSURER: "Kasko Sigortacısı",
   EMPLOYER: "İşveren",
   SUBCONTRACTOR: "Alt İşveren / Taşeron",
+  EMPLOYER_REPRESENTATIVE: "İşveren Yetkilisi / Diğer",
   WORK_ACCIDENT_INSURER: "İş Kazası Sigortası",
 };
 
@@ -212,13 +213,18 @@ function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryC
   }
   const zmts = result.insuranceDeductions.zmts.deductionTotal;
   const casco = result.insuranceDeductions.casco.deductionTotal;
+  const work = result.insuranceDeductions.work?.deductionTotal ?? 0;
   if (zmts > 0) {
-    maluliyet = casco > 0 ? r2(maluliyet - zmts) : result.permanentAfterInsurance ?? r2(maluliyet - zmts);
+    maluliyet = casco > 0 || work > 0 ? r2(maluliyet - zmts) : result.permanentAfterInsurance ?? r2(maluliyet - zmts);
     items.push(`ZMTS ödemesinin yasal faizli tutarı ${formatMoney(zmts)} düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
   }
   if (casco > 0) {
-    maluliyet = result.permanentAfterInsurance ?? r2(maluliyet - casco);
+    maluliyet = work > 0 ? r2(maluliyet - casco) : result.permanentAfterInsurance ?? r2(maluliyet - casco);
     items.push(`Kasko ödemesinin yasal faizli tutarı ${formatMoney(casco)} düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
+  }
+  if (work > 0) {
+    maluliyet = result.permanentAfterInsurance ?? r2(maluliyet - work);
+    items.push(`İş kazası sigortası ödemesinin yasal faizli tutarı ${formatMoney(work)} düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
   }
   if (result.caregiver) {
     items.push(`Bakıcı gideri ${formatMoney(result.caregiverTotal)} olup, ${fault} ${formatMoney(result.caregiverAfterFault)},`);
@@ -472,10 +478,11 @@ function insuranceSection(
 ): Block[] {
   const zmts = draft.zmtsPayments.filter((p) => p.paymentDate || p.paymentAmount > 0);
   const casco = draft.cascoPayments.filter((p) => p.paymentDate || p.paymentAmount > 0);
-  const hasGarame = [...zmts, ...casco].some(isGarameEnabled);
+  const work = (draft.workInsurerPayments ?? []).filter((p) => p.paymentDate || p.paymentAmount > 0);
+  const hasGarame = [...zmts, ...casco, ...work].some(isGarameEnabled);
 
-  if (zmts.length === 0 && casco.length === 0) {
-    return [bodyParagraph("Girilen ZMTS/Kasko ödeme kaydı bulunmamaktadır.")];
+  if (zmts.length === 0 && casco.length === 0 && work.length === 0) {
+    return [bodyParagraph("Girilen sigorta ödeme kaydı bulunmamaktadır.")];
   }
 
   const blocks: Block[] = [
@@ -527,9 +534,13 @@ function insuranceSection(
 
   addPayments("ZMTS Kayıtları", zmts);
   addPayments("Kasko Kayıtları", casco);
+  addPayments("İş Kazası Sigortası Kayıtları", work);
 
   blocks.push(...legalInterestDeductionBlock("ZMTS — Yasal Faiz Hesabı", result.insuranceDeductions.zmts));
   blocks.push(...legalInterestDeductionBlock("Kasko — Yasal Faiz Hesabı", result.insuranceDeductions.casco));
+  if (result.insuranceDeductions.work) {
+    blocks.push(...legalInterestDeductionBlock("İş Kazası Sigortası — Yasal Faiz Hesabı", result.insuranceDeductions.work));
+  }
 
   return blocks;
 }
@@ -667,7 +678,7 @@ export function buildTrafficInjuryReportBlocks(
         : []),
       ...(result.permanentAfterPSD != null
         ? ([
-            ["Maluliyet mahsupları (PSD, ZMTS, Kasko yalnız maluliyetten düşülür)", ""],
+            ["Maluliyet mahsupları (PSD ve sigorta ödemeleri yalnız maluliyetten düşülür)", ""],
             ["Kusur sonrası maluliyet", formatMoney(result.permanentAfterFault)],
             ...((result.psdDeductibleAfterFault ?? 0) > 0
               ? [
@@ -684,6 +695,9 @@ export function buildTrafficInjuryReportBlocks(
             ...(result.insuranceDeductions.casco.deductionTotal > 0
               ? [["Kasko ödemesi (ana para + yasal faiz)", `− ${formatMoney(result.insuranceDeductions.casco.deductionTotal)}`]]
               : []),
+            ...((result.insuranceDeductions.work?.deductionTotal ?? 0) > 0
+              ? [["İş kazası sigortası ödemesi (ana para + yasal faiz)", `− ${formatMoney(result.insuranceDeductions.work?.deductionTotal ?? 0)}`]]
+              : []),
             ["Mahsup sonrası maluliyet", formatMoney(result.permanentAfterInsurance ?? 0)],
             [
               (result.socialAidApplied ?? 0) > 0 ? "Geçici iş göremezlik (ödenek sonrası)" : "Geçici iş göremezlik (kusur sonrası)",
@@ -694,20 +708,20 @@ export function buildTrafficInjuryReportBlocks(
               `${otherExpenseTitle(r.kind, r.name)} (kusur sonrası)`,
               formatMoney(r.afterFault),
             ]),
-            ["Nihai tazminat", formatMoney(result.finalCompensationAfterInsurance)],
           ] as Array<[string, string]>)
         : ([
             ["Toplam PSD", formatMoney(result.psdTotal)],
             ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],
             ["PSD sonrası zarar", formatMoney(result.totalAfterPSD)],
-            ["Sigorta/garame öncesi nihai tazminat", formatMoney(result.finalCompensationBeforeInsurance)],
             ["ZMTS faizli mahsup toplamı", formatMoney(result.insuranceDeductions.zmts.deductionTotal)],
             ["Kasko faizli mahsup toplamı", formatMoney(result.insuranceDeductions.casco.deductionTotal)],
-            ["Sigorta ödemeleri sonrası nihai tazminat", formatMoney(result.finalCompensationAfterInsurance)],
+            ...((result.insuranceDeductions.work?.deductionTotal ?? 0) > 0
+              ? ([["İş kazası sigortası faizli mahsup toplamı", formatMoney(result.insuranceDeductions.work?.deductionTotal ?? 0)]] as Array<[string, string]>)
+              : []),
           ] as Array<[string, string]>)),
     ]),
 
-    heading("11. ZMTS / Kasko / Garame"),
+    heading(draft.calculationType === "WORK_INJURY" ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame" : "11. ZMTS / Kasko / Garame"),
     ...insuranceSection(draft, result),
 
     heading("12. Sonuç"),

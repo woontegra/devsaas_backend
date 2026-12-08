@@ -112,6 +112,7 @@ export type DefendantType =
   /** İş kazası dosyalarına özel davalılar */
   | "EMPLOYER"
   | "SUBCONTRACTOR"
+  | "EMPLOYER_REPRESENTATIVE"
   | "WORK_ACCIDENT_INSURER";
 
 export interface PlaintiffInfo {
@@ -135,7 +136,8 @@ export type TrafficDeathResponsibleType =
   | "CORPORATE_VEHICLE_OWNER"
   /** İş kazası dosyalarına özel sorumlu taraflar */
   | "EMPLOYER"
-  | "SUBCONTRACTOR";
+  | "SUBCONTRACTOR"
+  | "EMPLOYER_REPRESENTATIVE";
 
 export interface TrafficDeathResponsibleParty {
   id: string;
@@ -445,6 +447,8 @@ export interface TrafficInjuryDraft extends DraftBase {
   sosyalYardimOdenekleri?: CapitalValueDocument[];
   zmtsPayments: InsurancePaymentRecord[];
   cascoPayments: InsurancePaymentRecord[];
+  /** İş kazası sigortası ödemeleri (yalnız iş kazası dosyaları). Eski kayıtlarda yoktur. */
+  workInsurerPayments?: InsurancePaymentRecord[];
 }
 
 export type DeceasedEmploymentStatus = "WORKING" | "NOT_WORKING" | null;
@@ -490,6 +494,11 @@ export interface DeceasedFamilyInfo {
   probableExtraChild?: boolean;
   /** Dul, çocuksuz müteveffa: yeniden evlenme + kaç farazi çocuk. Yoksa 2. */
   widowProbableChildCount?: 1 | 2;
+  /**
+   * Eş (yeniden evlenme veya vefat ile) destekten çıktığında, doğacak farazi çocuk kalmamışsa da
+   * müteveffanın eşin çıkışından 2 yıl sonra yeniden evleneceği kabul edilsin mi (seçimlik).
+   */
+  probableSpouseAfterExit?: boolean;
 }
 
 /** Kullanıcı girdisi. Oran ve tutar motor tarafından türetilir. */
@@ -523,6 +532,8 @@ export interface TrafficDeathDraft extends DraftBase {
   supportRelations: SupportRelation[];
   liability: LiabilityBlock;
   deceasedFaultRate?: number;
+  /** Pasif dönem başlangıç yaşı; boşsa öneri (iş kazası + kadın 55, diğer 60). Hesabı değiştirmez. */
+  passivePhaseAge?: number;
   responsibleParties?: TrafficDeathResponsibleParty[];
   externalFaultRate?: number;
   /** @deprecated */
@@ -545,6 +556,10 @@ export interface TrafficDeathDraft extends DraftBase {
   zmtsGarame?: DeathGarameSettings;
   /** Kasko poliçe limiti ve garame ayarı. */
   cascoGarame?: DeathGarameSettings;
+  /** İş kazası sigortası ödemeleri (yalnız iş kazası ölümlü). Eski kayıtlarda yoktur. */
+  workInsurerPayments?: InsurancePaymentRecord[];
+  /** İş kazası sigortası poliçe limiti ve garame ayarı. */
+  workGarame?: DeathGarameSettings;
   marriageProbabilityDeduction?: MarriageProbabilityDeductionState;
   educationExpenseDeduction?: EducationExpenseDeductionState;
 }

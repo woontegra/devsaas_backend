@@ -6,6 +6,7 @@ export const TRAFFIC_DEATH_RESPONSIBLE_TYPES: TrafficDeathResponsibleType[] = [
   "CORPORATE_VEHICLE_OWNER",
   "EMPLOYER",
   "SUBCONTRACTOR",
+  "EMPLOYER_REPRESENTATIVE",
 ];
 
 export function isTrafficDeathResponsibleType(value: string): value is TrafficDeathResponsibleType {

@@ -97,6 +97,8 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     },
     ...(draft.educationExpenseDeduction?.includeMother === true ? { educationIncludeMother: true } : {}),
     ...(draft.deceasedFamilyInfo?.probableExtraChild === true ? { probableExtraChild: true } : {}),
+    ...(typeof draft.passivePhaseAge === "number" ? { passivePhaseAge: draft.passivePhaseAge } : {}),
+    ...(draft.deceasedFamilyInfo?.probableSpouseAfterExit === true ? { probableSpouseAfterExit: true } : {}),
     ...(draft.deceasedFamilyInfo?.widowProbableChildCount === 1 ? { widowProbableChildCount: 1 } : {}),
     capitalValueDocuments: (draft.capitalValueDocuments ?? []).map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),
@@ -106,5 +108,11 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     cascoPayments: normalizePayments(draft.cascoPayments, true),
     zmtsGarame: normalizeGarameSettings(draft.zmtsGarame),
     cascoGarame: normalizeGarameSettings(draft.cascoGarame),
+    ...((draft.workInsurerPayments ?? []).length > 0 || draft.workGarame
+      ? {
+          workInsurerPayments: normalizePayments(draft.workInsurerPayments, true),
+          workGarame: normalizeGarameSettings(draft.workGarame),
+        }
+      : {}),
   };
 }

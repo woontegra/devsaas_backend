@@ -5,8 +5,10 @@ import { accrueClaimantLegalPayment } from "../trafficInjury/calculateInsuranceD
 import type { InsurancePaymentRecord } from "../types.js";
 import { LEGAL_INTEREST_RATE_PERIODS } from "../../data/legalInterestRates.js";
 import { actuarialDays360Inclusive } from "../trafficInjury/dayCount360.js";
+import { suggestedPassivePhaseAge } from "../trafficInjury/resolveLifeExpectancy.js";
 import {
   addDaysIso,
+  addYearsToIso,
   compareIso,
   minIso,
   splitByMinWagePeriods,
@@ -122,6 +124,7 @@ function applyClaimantInsurancePayments(
   const visible = new Set(claimantLosses.map((c) => c.claimantId));
   const zmts = new Map<string, ClaimantUpdatedPaymentDetail[]>();
   const casco = new Map<string, ClaimantUpdatedPaymentDetail[]>();
+  const work = new Map<string, ClaimantUpdatedPaymentDetail[]>();
 
   const add = (
     target: Map<string, ClaimantUpdatedPaymentDetail[]>,
@@ -147,22 +150,29 @@ function applyClaimantInsurancePayments(
   for (const row of draft.cascoPayments ?? []) {
     for (const slice of insurancePaymentSlices(row)) add(casco, slice);
   }
+  for (const row of draft.workInsurerPayments ?? []) {
+    for (const slice of insurancePaymentSlices(row)) add(work, slice);
+  }
 
   return claimantLosses.map((c) => {
     const zmtsDetails = zmts.get(c.claimantId) ?? [];
     const cascoDetails = casco.get(c.claimantId) ?? [];
     const updatedZmtsPaymentAmount = roundMoney(zmtsDetails.reduce((s, d) => s + d.updatedAmount, 0));
     const updatedCascoPaymentAmount = roundMoney(cascoDetails.reduce((s, d) => s + d.updatedAmount, 0));
+    const workDetails = work.get(c.claimantId) ?? [];
+    const updatedWorkPaymentAmount = roundMoney(workDetails.reduce((s, d) => s + d.updatedAmount, 0));
     const afterMarriage = c.lossAfterCapitalValue ?? c.lossAfterEducationExpense ?? c.lossAfterMarriageProbability ?? 0;
     return {
       ...c,
       updatedZmtsPaymentAmount,
       updatedCascoPaymentAmount,
+      ...(updatedWorkPaymentAmount > 0 ? { updatedWorkPaymentAmount } : {}),
       lossAfterInsurancePayments: roundMoney(
-        Math.max(0, afterMarriage - updatedZmtsPaymentAmount - updatedCascoPaymentAmount)
+        Math.max(0, afterMarriage - updatedZmtsPaymentAmount - updatedCascoPaymentAmount - updatedWorkPaymentAmount)
       ),
       ...(zmtsDetails.length > 0 ? { zmtsPaymentDetails: zmtsDetails } : {}),
       ...(cascoDetails.length > 0 ? { cascoPaymentDetails: cascoDetails } : {}),
+      ...(workDetails.length > 0 ? { workPaymentDetails: workDetails } : {}),
     };
   });
 }
@@ -199,7 +209,8 @@ function resolveDeathPaymentCards(params: {
   const active =
     psdTotal > 0 ||
     hasEligibleInsurancePayment(params.draft.zmtsPayments) ||
-    hasEligibleInsurancePayment(params.draft.cascoPayments);
+    hasEligibleInsurancePayment(params.draft.cascoPayments) ||
+    hasEligibleInsurancePayment(params.draft.workInsurerPayments);
   if (!active) {
     return {
       priorPaymentsTotal: params.legacyPrior.total,
@@ -241,22 +252,30 @@ function sumPriorPayments(draft: TrafficDeathDraft): { total: number; applied: b
 /** FUTURE destek dönemlerini takvim yılı + KN periodIndex ile kesiştir */
 function splitFutureByKnYears(
   period: SupportPeriod,
-  calculationDate: string
-): Array<{ startDate: string; endDate: string; periodIndex: number }> {
+  calculationDate: string,
+  passiveStart: string | null = null
+): Array<{ startDate: string; endDate: string; periodIndex: number; phase?: "ACTIVE" | "PASSIVE" }> {
   const futureStart = addDaysIso(calculationDate, 1);
   const start = compareIso(period.startDate, futureStart) < 0 ? futureStart : period.startDate;
   const end = period.endDate;
   if (compareIso(start, end) > 0) return [];
 
   const firstFutureYear = parseInt(futureStart.slice(0, 4), 10);
-  const out: Array<{ startDate: string; endDate: string; periodIndex: number }> = [];
+  const out: Array<{ startDate: string; endDate: string; periodIndex: number; phase?: "ACTIVE" | "PASSIVE" }> = [];
   let cursor = start;
   while (compareIso(cursor, end) <= 0) {
     const year = cursor.slice(0, 4);
     const yearEnd = minIso(`${year}-12-31`, end);
     const segmentYear = parseInt(year, 10);
     const periodIndex = segmentYear - firstFutureYear + 1;
-    out.push({ startDate: cursor, endDate: yearEnd, periodIndex });
+    // Pasif dönem başlangıcında yapısal bölme (aynı yıl, aynı KN; hesap değişmez).
+    if (passiveStart && compareIso(passiveStart, cursor) > 0 && compareIso(passiveStart, yearEnd) <= 0) {
+      out.push({ startDate: cursor, endDate: addDaysIso(passiveStart, -1), periodIndex, phase: "ACTIVE" });
+      out.push({ startDate: passiveStart, endDate: yearEnd, periodIndex, phase: "PASSIVE" });
+    } else {
+      const phase = passiveStart ? (compareIso(cursor, passiveStart) >= 0 ? "PASSIVE" : "ACTIVE") : undefined;
+      out.push({ startDate: cursor, endDate: yearEnd, periodIndex, ...(phase ? { phase } : {}) });
+    }
     if (compareIso(yearEnd, end) >= 0) break;
     cursor = addDaysIso(yearEnd, 1);
   }
@@ -293,17 +312,17 @@ function accumulateClaimant(
 }
 
 /**
- * Garame (ZMTS/Kasko poliçe limitinin paylaştırılması) kendiliğinden çalışır:
- * dava dışı hak sahipleri de dahil hesap yapılır ve garame bu hesaptan çıkarılır
- * (dava dışı kişinin tazminatı ve limitten payı garame tablosunda yazılır).
- * Hak sahibi zararları ve genel toplam ise yalnızca davacılarla hesaplanır.
+ * Garame (ZMTS/Kasko/İş kazası sigortası poliçe limitinin paylaştırılması) kendiliğinden çalışır:
+ * dava dışı hak sahipleri de dahil hesap yapılır. Garame gerekiyorsa sonuç budur; dava dışı
+ * kişilerin hesabı da bütün tablolarda "Dava dışı" olarak görünür (garamenin nasıl bulunduğu
+ * görülebilsin diye). Garame gerekmiyorsa hesap yalnız davacılarla yeniden yapılır.
  */
 export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCalculationResult {
   const withAll = calculateTrafficDeathPass(draft, true);
+  const shares = withAll.garameResponsibilityShares;
+  if (shares?.zmts || shares?.casco || shares?.work) return withAll;
   const hasOutOfCase = (withAll.claimantLosses ?? []).some((c) => c.claimantStatus === "OUT_OF_CASE");
-  if (!hasOutOfCase) return withAll;
-  const plaintiffsOnly = calculateTrafficDeathPass(draft, false);
-  return { ...plaintiffsOnly, garameResponsibilityShares: withAll.garameResponsibilityShares };
+  return hasOutOfCase ? calculateTrafficDeathPass(draft, false) : withAll;
 }
 
 function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean): TrafficDeathCalculationResult {
@@ -314,6 +333,12 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
   }
 
   const income = resolveDeathIncome(draft, warnings);
+  // Pasif dönem: yalnız cetvelde ayrı gösterim için (hesap değişmez).
+  const passivePhaseAge =
+    typeof draft.passivePhaseAge === "number" && Number.isFinite(draft.passivePhaseAge)
+      ? draft.passivePhaseAge
+      : suggestedPassivePhaseAge(draft.calculationType, draft.deceased.gender);
+  const passivePhaseStartDate = draft.deceased.birthDate ? addYearsToIso(draft.deceased.birthDate, passivePhaseAge) : null;
   const calcDate = draft.common.calculationDate;
   const columnKeys = support.columnKeys;
   const processedRows: TrafficDeathProcessedClaimantRow[] = [];
@@ -367,7 +392,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     }
 
     // FUTURE — KN yıllarına bölünmüş destek dönemi
-    for (const knSeg of splitFutureByKnYears(period, calcDate)) {
+    for (const knSeg of splitFutureByKnYears(period, calcDate, passivePhaseStartDate)) {
       const dayCount = actuarialDays360Inclusive(knSeg.startDate, knSeg.endDate);
       if (dayCount <= 0) continue;
 
@@ -400,6 +425,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
           periodDamage,
           periodKind: "future_support",
           periodIndex: knSeg.periodIndex,
+          ...(knSeg.phase ? { phase: knSeg.phase } : {}),
         });
         accumulateClaimant(lossMap, {
           claimantId,
@@ -507,7 +533,8 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
       unassignedPsdTotal += amount;
     } else if (visibleIds.has(id)) {
       psdByClaimant.set(id, (psdByClaimant.get(id) ?? 0) + amount);
-    } else {
+    } else if (!draft.beneficiaries.some((b) => b.id === id && b.claimantStatus === "OUT_OF_CASE")) {
+      // Dava dışı kişinin belgesi yalnız garame hesabında kullanılır; garame yoksa uyarı gerekmez.
       warnings.push("Bir peşin sermaye değeri belgesi hesapta yer almayan bir kişiye bağlı; mahsup edilmedi.");
     }
   }
@@ -544,6 +571,9 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
   const updatedCascoPaymentTotal = roundMoney(
     claimantLosses.reduce((s, c) => s + (c.updatedCascoPaymentAmount ?? 0), 0)
   );
+  const updatedWorkPaymentTotal = roundMoney(
+    claimantLosses.reduce((s, c) => s + (c.updatedWorkPaymentAmount ?? 0), 0)
+  );
   const totalAfterClaimantInsurance = roundMoney(
     claimantLosses.reduce((s, c) => s + (c.lossAfterInsurancePayments ?? 0), 0)
   );
@@ -572,6 +602,8 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     },
     dailyNetIncome: income.dailyNetAtCalculation,
     personLives: support.personLives,
+    passivePhaseAge,
+    passivePhaseStartDate,
     shareRatioPeriods: support.shareRatioPeriods,
     columnKeys: support.columnKeys,
     supportPeriods: support.periods,
@@ -589,6 +621,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     educationExpenseDeductionTotal,
     updatedZmtsPaymentTotal,
     updatedCascoPaymentTotal,
+    ...(updatedWorkPaymentTotal > 0 ? { updatedWorkPaymentTotal } : {}),
     totalAfterClaimantInsurance,
     marriageProbability,
     deathExpenses,

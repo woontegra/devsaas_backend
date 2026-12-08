@@ -15,10 +15,12 @@ import { roundMoney } from "./money.js";
 export interface InsuranceDeductionsResult {
   zmts: InsuranceDeductionGroup;
   casco: InsuranceDeductionGroup;
+  /** İş kazası sigortası ödemeleri */
+  work: InsuranceDeductionGroup;
   finalCompensationAfterInsurance: number;
   garameInterestContext: Array<{
     paymentId: string;
-    kind: "zmts" | "casco";
+    kind: "zmts" | "casco" | "work";
     principalPlusInterest: number;
   }>;
 }
@@ -123,7 +125,7 @@ export function accrueClaimantLegalPayment(
 function buildGroup(
   payments: InsurancePaymentRecord[],
   calculationDate: string,
-  kind: "zmts" | "casco",
+  kind: "zmts" | "casco" | "work",
   periods: LegalInterestRatePeriod[],
   warnings: string[],
   garameInterestContext: InsuranceDeductionsResult["garameInterestContext"]
@@ -196,6 +198,7 @@ function buildGroup(
 export function calculateInsuranceDeductionsFromPayments(params: {
   zmtsPayments: InsurancePaymentRecord[];
   cascoPayments: InsurancePaymentRecord[];
+  workInsurerPayments?: InsurancePaymentRecord[];
   calculationDate: string;
   amountBeforeInsurance: number;
   warnings: string[];
@@ -205,8 +208,9 @@ export function calculateInsuranceDeductionsFromPayments(params: {
   const { calculationDate, warnings } = params;
   const zmtsPayments = params.zmtsPayments ?? [];
   const cascoPayments = params.cascoPayments ?? [];
+  const workPayments = params.workInsurerPayments ?? [];
 
-  if (periods.length === 0 && (zmtsPayments.some(isEligiblePayment) || cascoPayments.some(isEligiblePayment))) {
+  if (periods.length === 0 && (zmtsPayments.some(isEligiblePayment) || cascoPayments.some(isEligiblePayment) || workPayments.some(isEligiblePayment))) {
     warnings.push(
       "Yasal faiz oranı tablosu boş. ZMTS/Kasko mahsupları yalnızca ana para ile uygulanır; faiz hesaplanmadı."
     );
@@ -230,7 +234,9 @@ export function calculateInsuranceDeductionsFromPayments(params: {
     garameInterestContext
   );
 
-  const totalDeduction = roundMoney(zmts.deductionTotal + casco.deductionTotal);
+  const work = buildGroup(workPayments, calculationDate, "work", periods, warnings, garameInterestContext);
+
+  const totalDeduction = roundMoney(zmts.deductionTotal + casco.deductionTotal + work.deductionTotal);
   const finalCompensationAfterInsurance = roundMoney(
     Math.max(0, params.amountBeforeInsurance - totalDeduction)
   );
@@ -238,6 +244,7 @@ export function calculateInsuranceDeductionsFromPayments(params: {
   return {
     zmts,
     casco,
+    work,
     finalCompensationAfterInsurance,
     garameInterestContext,
   };
@@ -252,6 +259,7 @@ export function calculateInsuranceDeductions(
   return calculateInsuranceDeductionsFromPayments({
     zmtsPayments: draft.zmtsPayments ?? [],
     cascoPayments: draft.cascoPayments ?? [],
+    workInsurerPayments: draft.workInsurerPayments ?? [],
     calculationDate: draft.common.calculationDate,
     amountBeforeInsurance: finalCompensationBeforeInsurance,
     warnings,

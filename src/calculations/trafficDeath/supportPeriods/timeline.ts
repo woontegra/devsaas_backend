@@ -73,7 +73,19 @@ function exclusiveExitBoundary(
  * FROM_DEATH (evli/dul): evlilik (varsa) ölümden 2 yıl sonra; ilk farazi çocuk evlilikten
  * (evlilik yoksa ölümden) 2 yıl sonra, sonraki 2 yıl sonra.
  */
-export function probableFamilySchedule(ctx: ParsedSupportContext): {
+/** Eşin çıkışı sonrası yeniden evlenme hesaba katılmış farazi aile takvimi. */
+export function probableFamilySchedule(ctx: ParsedSupportContext): ReturnType<typeof baseProbableFamilySchedule> {
+  const base = baseProbableFamilySchedule(ctx);
+  if (!base) return base;
+  const replacement = spouseReplacement(ctx);
+  if (!replacement || replacement.births.size === 0) return base;
+  return {
+    ...base,
+    children: base.children.map((c) => ({ ...c, birthDate: replacement.births.get(c.key) ?? c.birthDate })),
+  };
+}
+
+function baseProbableFamilySchedule(ctx: ParsedSupportContext): {
   preDates: string[];
   marriageDate: string | null;
   children: Array<{ key: string; birthDate: string; exitGender: "male" | "female" }>;
@@ -134,10 +146,51 @@ export function probableFamilySchedule(ctx: ParsedSupportContext): {
   return { preDates, marriageDate: plan.marriage ? marriageDate : null, children };
 }
 
+/**
+ * Eş (yeniden evlenme veya vefat ile) müteveffanın ömür sonundan önce destekten çıkarsa:
+ * - Henüz doğmamış farazi çocuk varsa müteveffa eşin çıkışından 2 yıl sonra yeniden evlenmiş
+ *   sayılır (muhtemel eş) ve kalan farazi çocuklar bu evlilikten 2'şer yıl sonra doğar.
+ * - Doğacak farazi çocuk yoksa bu yalnızca seçilirse uygulanır; yeni farazi çocuk eklenmez.
+ */
+export function spouseReplacement(
+  ctx: ParsedSupportContext
+): { exitDate: string; marriageDate: string; births: Map<string, string> } | null {
+  const sp = ctx.realSpouse;
+  if (!sp?.effectiveSupportEndDate) return null;
+  const lifeEnd = ctx.deceasedProbableLifeEndDate;
+  if (lifeEnd && compareIso(sp.effectiveSupportEndDate, lifeEnd) >= 0) return null;
+  const exitDate = exclusiveExitBoundary(sp.effectiveSupportEndDate, lifeEnd);
+  if (compareIso(exitDate, ctx.deathDate) <= 0) return null;
+  const { postMilitaryWaitYears, firstProbableChildAfterMarriageYears, secondProbableChildAfterFirstYears } =
+    SUPPORT_PERIOD_ASSUMPTIONS;
+  const marriageDate = addYearsToIso(exitDate, postMilitaryWaitYears);
+  if (!marriageDate || (lifeEnd && compareIso(marriageDate, lifeEnd) > 0)) return null;
+
+  const schedule = ctx.probableFamily && !ctx.probableFamily.marriage ? baseProbableFamilySchedule(ctx) : null;
+  const pending = (schedule?.children ?? []).filter((c) => compareIso(c.birthDate, exitDate) >= 0);
+  if (pending.length === 0 && !ctx.probableSpouseAfterExit) return null;
+
+  const births = new Map<string, string>();
+  let prev: string | null = null;
+  for (const c of pending) {
+    const birth: string | null =
+      prev == null
+        ? addYearsToIso(marriageDate, firstProbableChildAfterMarriageYears)
+        : addYearsToIso(prev, secondProbableChildAfterFirstYears);
+    if (!birth) break;
+    births.set(c.key, birth);
+    prev = birth;
+  }
+  return { exitDate, marriageDate, births };
+}
+
 function collectProbableFamilyEndDates(ctx: ParsedSupportContext): string[] {
+  const dates: string[] = [];
+  const replacement = spouseReplacement(ctx);
+  if (replacement) dates.push(replacement.marriageDate);
   const schedule = probableFamilySchedule(ctx);
-  if (!schedule) return [];
-  const dates: string[] = [...schedule.preDates];
+  if (!schedule) return dates;
+  dates.push(...schedule.preDates);
   if (schedule.marriageDate) dates.push(schedule.marriageDate);
   for (const c of schedule.children) {
     dates.push(c.birthDate);
@@ -171,6 +224,16 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
     const milEnd = ctx.militaryEndExclusive;
     events.push({ date: ctx.militaryStartDate, kind: "MILITARY_START" });
     events.push({ date: milEnd, kind: "MILITARY_END", label: "Askerlik Dönemi" });
+  }
+
+  // Eş destekten çıkınca müteveffanın 2 yıl sonra yeniden evleneceği kabul edilir (bkz. spouseReplacement).
+  const replacement = spouseReplacement(ctx);
+  if (replacement) {
+    events.push({
+      date: replacement.marriageDate,
+      kind: "PROBABLE_MARRIAGE",
+      factorKey: PROBABLE_SPOUSE_KEY,
+    });
   }
 
   const schedule = probableFamilySchedule(ctx);

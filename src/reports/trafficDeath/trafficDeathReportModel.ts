@@ -78,6 +78,7 @@ const FAULT_TYPE_LABELS: Record<string, string> = {
   CORPORATE_VEHICLE_OWNER: "Tüzel Kişi Araç Sahibi",
   EMPLOYER: "İşveren",
   SUBCONTRACTOR: "Alt İşveren / Taşeron",
+  EMPLOYER_REPRESENTATIVE: "İşveren Yetkilisi / Diğer",
 };
 
 export interface ReportGrid {
@@ -229,6 +230,7 @@ interface ClaimantPeriodRow {
   shareFraction: string;
   sharePercentage: number;
   periodDamage: number;
+  phase?: "ACTIVE" | "PASSIVE";
 }
 
 /**
@@ -236,6 +238,7 @@ interface ClaimantPeriodRow {
  * Davacı toplamları ekrandaki gruplamayla aynı şekilde dönem zararlarının toplamıdır.
  */
 function buildPeriodTables<R extends ClaimantPeriodRow>(
+  includeIds: ReadonlySet<string>,
   rows: R[],
   periodKey: (row: R) => string,
   incomeColumns: string[],
@@ -256,12 +259,17 @@ function buildPeriodTables<R extends ClaimantPeriodRow>(
       periods.set(key, period);
       order.push(key);
     }
-    if (row.claimantStatus !== "PLAINTIFF") continue;
+    // Davacılar her zaman; dava dışı kişiler yalnız garame için hesaba girdiklerinde gösterilir.
+    const shown =
+      row.claimantStatus === "PLAINTIFF" || (row.claimantStatus === "OUT_OF_CASE" && includeIds.has(row.claimantId));
+    if (!shown) continue;
     if (!seen.has(row.claimantId)) {
       seen.add(row.claimantId);
       plaintiffs.push({
         claimantId: row.claimantId,
-        label: claimantLabel(row.claimantName?.trim() || row.claimantId, row.relationLabel),
+        label:
+          claimantLabel(row.claimantName?.trim() || row.claimantId, row.relationLabel) +
+          (row.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : ""),
       });
     }
     period.byClaimantId.set(row.claimantId, row);
@@ -270,9 +278,20 @@ function buildPeriodTables<R extends ClaimantPeriodRow>(
 
   const incomeRows: string[][] = [];
   const distributionRows: string[][] = [];
+  // Aktif ve pasif dönem birlikte varsa cetvellerde ara başlık satırı (hesap aynıdır).
+  const phases = new Set(order.map((k) => periods.get(k)!.first.phase).filter(Boolean));
+  const showPhases = phases.size > 1;
+  let lastPhase: string | undefined;
   for (const key of order) {
     const period = periods.get(key)!;
     const range = periodRange(period.first.startDate, period.first.endDate);
+    const phase = period.first.phase;
+    if (showPhases && phase && phase !== lastPhase) {
+      const label = phase === "PASSIVE" ? "Pasif Dönem" : "Aktif Dönem";
+      incomeRows.push([label, ...incomeColumns.map(() => "")]);
+      distributionRows.push([label, "", "", ""]);
+      lastPhase = phase;
+    }
     incomeRows.push([range, ...incomeCells(period.first)]);
     for (const plaintiff of plaintiffs) {
       const cell = period.byClaimantId.get(plaintiff.claimantId);
@@ -292,7 +311,7 @@ function buildPeriodTables<R extends ClaimantPeriodRow>(
       columns: ["Dönem", "Hak Sahibi", "Pay", "Destek Tazminatı"],
       rows: distributionRows,
       footer: plaintiffs.map((plaintiff) => [
-        "Davacı Toplamı",
+        "Hak Sahibi Toplamı",
         plaintiff.label,
         "",
         formatMoney(totals.get(plaintiff.claimantId) ?? 0),
@@ -301,8 +320,9 @@ function buildPeriodTables<R extends ClaimantPeriodRow>(
   };
 }
 
-function buildProcessed(rows: TrafficDeathProcessedClaimantRow[]): PeriodTables | null {
+function buildProcessed(rows: TrafficDeathProcessedClaimantRow[], includeIds: ReadonlySet<string>): PeriodTables | null {
   return buildPeriodTables(
+    includeIds,
     rows,
     (row) =>
       [row.startDate, row.endDate, row.dayCount, row.monthlyNetIncome, row.dailyNetIncome, row.periodIncome].join("|"),
@@ -316,8 +336,9 @@ function buildProcessed(rows: TrafficDeathProcessedClaimantRow[]): PeriodTables 
   );
 }
 
-function buildFuture(rows: TrafficDeathFutureClaimantRow[]): PeriodTables | null {
+function buildFuture(rows: TrafficDeathFutureClaimantRow[], includeIds: ReadonlySet<string>): PeriodTables | null {
   return buildPeriodTables(
+    includeIds,
     rows,
     (row) =>
       [row.startDate, row.endDate, row.dayCount, row.kn, row.discountFactor, row.dailyNetIncome, row.discountedIncome].join("|"),
@@ -365,6 +386,9 @@ export function buildTrafficDeathReportModel(
   result: TrafficDeathCalculationResult,
   now = new Date()
 ): TrafficDeathReportModel {
+  const shownIds = new Set(result.claimantLosses.map((c) => c.claimantId));
+  const withStatus = (row: { claimantName: string; relationLabel?: string | null; claimantStatus?: string | null }) =>
+    claimantLabel(row.claimantName, row.relationLabel) + (row.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : "");
   const lives = result.personLives.filter(isPersonLife);
   const deceasedLife = lives.find((life) => life.role === "DECEASED");
   const deceasedName = draft.deceased.fullName?.trim() || "—";
@@ -423,6 +447,12 @@ export function buildTrafficDeathReportModel(
   }
   if (deceasedLife?.probableLifeEndDate) {
     deceasedRows.push(["Muhtemel Yaşam Sonu Tarihi", formatDateIso(deceasedLife.probableLifeEndDate)]);
+  }
+  if (result.passivePhaseStartDate) {
+    deceasedRows.push([
+      "Pasif Dönem Başlangıcı",
+      `${formatDateIso(result.passivePhaseStartDate)} (${result.passivePhaseAge ?? 60} yaş)`,
+    ]);
   }
   deceasedRows.push(
     ["Müteveffa Kusur Oranı", formatPercent(result.deceasedFaultRate)],
@@ -717,10 +747,11 @@ export function buildTrafficDeathReportModel(
         : null;
 
   const insurance: InsurancePaymentBlock[] = result.claimantLosses.flatMap((row) => {
-    const name = claimantLabel(row.claimantName, row.relationLabel);
+    const name = withStatus(row);
     const blocks = [
       ...(row.zmtsPaymentDetails ?? []).map((detail) => ({ kind: "ZMTS", detail })),
       ...(row.cascoPaymentDetails ?? []).map((detail) => ({ kind: "Kasko", detail })),
+      ...(row.workPaymentDetails ?? []).map((detail) => ({ kind: "İş Kazası Sigortası", detail })),
     ];
     return blocks.map(({ kind, detail }) => ({
       title: `${kind} — ${name}`,
@@ -745,7 +776,7 @@ export function buildTrafficDeathReportModel(
   // Yetiştirme gideri varsa kusurdan önce düşüldüğü için ayrı sütun olarak gösterilir.
   const hasEducationColumn = result.claimantLosses.some((r) => (r.educationExpenseDeductionAmount ?? 0) > 0);
   const lossCalculationRows = result.claimantLosses.map((row) => [
-    claimantLabel(row.claimantName, row.relationLabel),
+    withStatus(row),
     formatMoney(row.processedLoss),
     formatMoney(row.futureLoss),
     formatMoney(row.totalLoss),
@@ -753,11 +784,13 @@ export function buildTrafficDeathReportModel(
     formatMoney(row.lossAfterDeceasedFault),
     formatMoney(row.lossAfterMarriageProbability),
   ]);
+  const hasWorkPayments = (result.updatedWorkPaymentTotal ?? 0) > 0;
   const lossInsuranceRows = result.claimantLosses.map((row) => [
-    claimantLabel(row.claimantName, row.relationLabel),
+    withStatus(row),
     formatMoney(row.capitalValueDeduction ?? 0),
     formatMoney(row.updatedZmtsPaymentAmount),
     formatMoney(row.updatedCascoPaymentAmount),
+    ...(hasWorkPayments ? [formatMoney(row.updatedWorkPaymentAmount ?? 0)] : []),
     row.lossAfterInsurancePayments == null ? "—" : formatMoney(row.lossAfterInsurancePayments),
   ]);
 
@@ -780,11 +813,11 @@ export function buildTrafficDeathReportModel(
   positiveMoney("Peşin sermaye değeri (kusur sonrası mahsup)", result.psdDeductibleAfterFault, otherItems);
 
   const ratio4 = (r: number) => r.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-  const garame: GarameReport[] = (["zmts", "casco"] as const).flatMap((kind) => {
+  const garame: GarameReport[] = (["zmts", "casco", "work"] as const).flatMap((kind) => {
     const maybe = result.garameResponsibilityShares?.[kind];
     if (!maybe || maybe.shares.length === 0) return [];
     const group = maybe;
-    const company = kind === "zmts" ? "sigorta şirketi" : "kasko şirketi";
+    const company = kind === "zmts" ? "sigorta şirketi" : kind === "casco" ? "kasko şirketi" : "iş kazası sigorta şirketi";
     const exceeded = group.limitExceeded;
     const columns = [
       "Hak Sahibi",
@@ -798,7 +831,7 @@ export function buildTrafficDeathReportModel(
       Math.round(group.shares.reduce((s, r) => s + pick(r), 0) * 100) / 100;
     return [
       {
-        title: kind === "zmts" ? "ZMTS Garame Hesabı" : "Kasko Garame Hesabı",
+        title: kind === "zmts" ? "ZMTS Garame Hesabı" : kind === "casco" ? "Kasko Garame Hesabı" : "İş Kazası Sigortası Garame Hesabı",
         intro: exceeded
           ? `Hak sahiplerinin toplam tazminatı ${formatMoney(group.totalCompensation)}, kişi başı poliçe limiti ${formatMoney(group.personLimit)} tutarını aştığından, ${company}nin sorumluluğu poliçe limiti ile sınırlı olarak her hak sahibinin tazminatının toplama oranına göre paylaştırılmıştır.`
           : `Hak sahiplerinin toplam tazminatı ${formatMoney(group.totalCompensation)}, kişi başı poliçe limiti ${formatMoney(group.personLimit)} tutarını aşmadığından ${company} zararın tamamından sorumludur.`,
@@ -871,8 +904,10 @@ export function buildTrafficDeathReportModel(
   const conclusionItems: string[] = [];
   const faultText = `müteveffa kusuru (${formatPercent(result.deceasedFaultRate)}) düşüldükten sonra`;
   for (const row of result.claimantLosses) {
+    // Sonuç maddelerine yalnız davacılar yazılır; dava dışı kişiler tablolarda ve garamede görünür.
+    if (row.claimantStatus === "OUT_OF_CASE") continue;
     const relation = (row.relationLabel || "hak sahibi").toLocaleLowerCase("tr-TR");
-    const who = row.claimantStatus === "OUT_OF_CASE" ? `Dava dışı ${relation}` : `Davacı ${relation}`;
+    const who = `Davacı ${relation}`;
     conclusionItems.push(
       `${who} ${row.claimantName} için hesaplanan destekten yoksun kalma tazminatı ${formatMoney(row.lossAfterInsurancePayments ?? row.lossAfterMarriageProbability)},`
     );
@@ -897,11 +932,11 @@ export function buildTrafficDeathReportModel(
     conclusionItems.push(`${funeralName}, ${faultText} ${formatMoney(result.deathExpenses.funeralCost)},`);
   }
   // Garame: sigorta şirketinden istenebilecek tutarlar en altta.
-  for (const kind of ["zmts", "casco"] as const) {
+  for (const kind of ["zmts", "casco", "work"] as const) {
     const group = result.garameResponsibilityShares?.[kind];
     if (!group) continue;
-    const label = kind === "zmts" ? "ZMTS" : "Kasko";
-    const company = kind === "zmts" ? "sigorta şirketinden" : "kasko şirketinden";
+    const label = kind === "zmts" ? "ZMTS" : kind === "casco" ? "Kasko" : "İş kazası sigortası";
+    const company = kind === "zmts" ? "sigorta şirketinden" : kind === "casco" ? "kasko şirketinden" : "iş kazası sigorta şirketinden";
     const parts = group.shares
       .filter((r) => r.claimantStatus !== "OUT_OF_CASE")
       .map((r) => `${(r.relationLabel || "hak sahibi").toLocaleLowerCase("tr-TR")} ${r.claimantName} için ${formatMoney(r.claimableFromInsurer)}`);
@@ -943,9 +978,9 @@ export function buildTrafficDeathReportModel(
       columns: shareColumns,
       rows: sharePercentageRows,
     },
-    processed: buildProcessed(result.processedPeriods),
+    processed: buildProcessed(result.processedPeriods, shownIds),
     processedEmpty: result.processedPeriods.length === 0 ? "İşlemiş dönem satırı yok." : null,
-    future: buildFuture(result.futurePeriods),
+    future: buildFuture(result.futurePeriods, shownIds),
     futureEmpty: result.futurePeriods.length === 0 ? "İşleyecek dönem satırı yok." : null,
     marriage: marriageReport,
     insurance,
@@ -983,6 +1018,7 @@ export function buildTrafficDeathReportModel(
         "Peşin Sermaye Değeri (kusur sonrası)",
         "Sigorta Şirketinden Ödenen",
         "Kasko Şirketinden Ödenen",
+        ...(hasWorkPayments ? ["İş Kazası Sigortasından Ödenen"] : []),
         "Mahsup Sonrası Kalan Zarar",
       ],
       rows: lossInsuranceRows,
@@ -994,6 +1030,7 @@ export function buildTrafficDeathReportModel(
           ),
           formatMoney(result.updatedZmtsPaymentTotal),
           formatMoney(result.updatedCascoPaymentTotal),
+          ...(hasWorkPayments ? [formatMoney(result.updatedWorkPaymentTotal ?? 0)] : []),
           formatMoney(result.totalAfterClaimantInsurance),
         ],
       ],

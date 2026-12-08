@@ -213,7 +213,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
       model.lossCalculation.columns.length > 6 ? [1.15, 1, 1, 1, 1, 1.08, 1.08] : [1.15, 1, 1, 1, 1.08, 1.08]
     ),
     { kind: "subheading", text: "10.2 Sigorta Mahsupları ve Kalan Zarar" },
-    table(model.lossInsurance, 1, [1.6, 1, 1, 1, 1.1])
+    table(model.lossInsurance, 1, model.lossInsurance.columns.length > 5 ? [1.5, 1, 1, 1, 1, 1.1] : [1.6, 1, 1, 1, 1.1])
   );
 
   model.garame.forEach((g, i) => {

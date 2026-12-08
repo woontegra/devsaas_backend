@@ -7,7 +7,7 @@ import type {
   TrafficDeathGarameResponsibilityShares,
 } from "./types.js";
 
-type InsurerKind = "zmts" | "casco";
+type InsurerKind = "zmts" | "casco" | "work";
 
 /**
  * Garame matrahı: kusur, yetiştirme gideri, evlenme ihtimali ve SGK peşin sermaye değeri
@@ -24,7 +24,13 @@ export function garameBase(c: TrafficDeathClaimantLoss): number {
 }
 
 function paidFor(c: TrafficDeathClaimantLoss, kind: InsurerKind): number {
-  return roundMoney(kind === "zmts" ? c.updatedZmtsPaymentAmount ?? 0 : c.updatedCascoPaymentAmount ?? 0);
+  return roundMoney(
+    kind === "zmts"
+      ? c.updatedZmtsPaymentAmount ?? 0
+      : kind === "casco"
+        ? c.updatedCascoPaymentAmount ?? 0
+        : c.updatedWorkPaymentAmount ?? 0
+  );
 }
 
 function settingsLimit(settings: DeathGarameSettings | undefined): number {
@@ -99,10 +105,11 @@ export function buildGarameGroup(
 
 export function computeGarameResponsibilityShares(
   claimantLosses: TrafficDeathClaimantLoss[],
-  draft: Pick<TrafficDeathDraft, "zmtsGarame" | "cascoGarame">
+  draft: Pick<TrafficDeathDraft, "zmtsGarame" | "cascoGarame" | "workGarame">
 ): TrafficDeathGarameResponsibilityShares {
   return {
     zmts: buildGarameGroup(claimantLosses, draft.zmtsGarame, "zmts"),
     casco: buildGarameGroup(claimantLosses, draft.cascoGarame, "casco"),
+    work: buildGarameGroup(claimantLosses, draft.workGarame, "work"),
   };
 }
