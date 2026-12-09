@@ -139,6 +139,19 @@ export async function createDemoAccount(input: CreateDemoInput): Promise<{
       userId: user.id,
       props: { source: "demo", plan: "monthly", isTrial: true },
     });
+    /* Yöneticiye bilgi e-postası (arka planda; beklemeden). */
+    void import("../auth/welcomeMail.js")
+      .then(({ deliverNewUserNotice }) =>
+        deliverNewUserNotice({
+          source: "demo",
+          name: name ?? null,
+          email: user.email,
+          phone: typeof input.phone === "string" ? input.phone : null,
+          isTrial: true,
+          expiresAt,
+        })
+      )
+      .catch(() => undefined);
 
     return {
       userId: user.id,

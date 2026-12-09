@@ -374,6 +374,20 @@ export async function createAdminUser(
     }
   }
 
+  /* Yöneticiye bilgi e-postası (arka planda; beklemeden). */
+  void import("../auth/welcomeMail.js")
+    .then(({ deliverNewUserNotice }) =>
+      deliverNewUserNotice({
+        source: "admin",
+        name: input.name?.trim() || null,
+        email: user.email,
+        isTrial,
+        expiresAt,
+        welcomeMailSent,
+      })
+    )
+    .catch(() => undefined);
+
   const detail = await getAdminUserDetail(user.id);
   return Object.assign(detail, { welcomeMailSent });
 }
