@@ -377,7 +377,7 @@ export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx"
     .replace(/_+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 60);
-  const prefix = draft.calculationType === "WORK_DEATH" ? "Is_Kazasi" : "Trafik_Kazasi";
+  const prefix = draft.calculationType === "SGK_RECOURSE_DEATH" ? "SGK_Rucu" : draft.calculationType === "WORK_DEATH" ? "Is_Kazasi" : "Trafik_Kazasi";
   return `${prefix}_Destekten_Yoksun_Kalma_Raporu_${safe || "hesap"}.${ext}`;
 }
 
@@ -392,12 +392,13 @@ export function buildTrafficDeathReportModel(
   const lives = result.personLives.filter(isPersonLife);
   const deceasedLife = lives.find((life) => life.role === "DECEASED");
   const deceasedName = draft.deceased.fullName?.trim() || "—";
-  const isWork = draft.calculationType === "WORK_DEATH";
+  const isSgk = draft.calculationType === "SGK_RECOURSE_DEATH";
+  const isWork = draft.calculationType === "WORK_DEATH" || isSgk;
   const eventDate = formatDateIso(draft.common.eventDate);
   const calculationDate = formatDateIso(draft.common.calculationDate);
 
   const metaRows: Array<[string, string]> = [
-    ["Hesaplama Türü", `${isWork ? "İş kazası" : "Trafik kazası"} nedeniyle destekten yoksun kalma`],
+    ["Hesaplama Türü", isSgk ? "SGK rücu (iş kazası nedeniyle destekten yoksun kalma)" : `${isWork ? "İş kazası" : "Trafik kazası"} nedeniyle destekten yoksun kalma`],
     ["Kaza Tarihi", eventDate],
     ["Hesap Tarihi", calculationDate],
     ["Müteveffa", deceasedName],
@@ -950,7 +951,7 @@ export function buildTrafficDeathReportModel(
 
   return {
     titleLines: [
-      isWork ? "İŞ KAZASI NEDENİYLE" : "TRAFİK KAZASI NEDENİYLE",
+      isSgk ? "SGK RÜCU — İŞ KAZASI NEDENİYLE" : isWork ? "İŞ KAZASI NEDENİYLE" : "TRAFİK KAZASI NEDENİYLE",
       "DESTEKTEN YOKSUN KALMA TAZMİNATI",
       "HESAP RAPORU",
     ],

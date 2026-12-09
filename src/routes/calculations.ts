@@ -248,6 +248,12 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
   if (isInjuryDraft(draft)) {
     const injuryDraft = draft as TrafficInjuryDraft;
     const result = calculateTrafficInjury(injuryDraft);
+    trackEventAsync({
+      type: AnalyticsEventType.CALCULATION_RUN,
+      userId,
+      sessionId: (req as AuthRequest).user?.sid,
+      props: { calculationType: injuryDraft.calculationType },
+    });
     await attachTrialAndRespond(200, {
       valid: true,
       warnings: [...validation.warnings, ...result.warnings.map((m) => ({ code: "ENGINE", message: m }))],
@@ -261,6 +267,12 @@ calculationsRouter.post("/run", authMiddleware, async (req, res) => {
     try {
       const deathDraft = draft as TrafficDeathDraft;
       const result = calculateTrafficDeath(deathDraft);
+      trackEventAsync({
+        type: AnalyticsEventType.CALCULATION_RUN,
+        userId,
+        sessionId: (req as AuthRequest).user?.sid,
+        props: { calculationType: deathDraft.calculationType },
+      });
       await attachTrialAndRespond(200, {
         valid: true,
         warnings: [

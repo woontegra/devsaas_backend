@@ -8,7 +8,10 @@ import type { LifeExpectancyInfo } from "./types.js";
  * Kullanıcı yaşı ayrıca girdiyse o kullanılır.
  */
 export function suggestedPassivePhaseAge(calculationType: string | undefined, gender: "male" | "female" | null | undefined): number {
-  return (calculationType === "WORK_INJURY" || calculationType === "WORK_DEATH") && gender === "female" ? 55 : 60;
+  return (calculationType === "WORK_INJURY" || calculationType === "WORK_DEATH" || calculationType === "SGK_RECOURSE_INJURY" || calculationType === "SGK_RECOURSE_DEATH") &&
+    gender === "female"
+    ? 55
+    : 60;
 }
 
 function plaintiffGenderToTrh(gender: TrafficInjuryDraft["parties"]["plaintiff"]["gender"]): "male" | "female" {

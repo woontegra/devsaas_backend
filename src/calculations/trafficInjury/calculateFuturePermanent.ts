@@ -7,7 +7,8 @@ import type { FuturePeriodSegment, TrafficInjuryPeriodRow } from "./types.js";
 export function calculateFuturePermanent(
   segments: FuturePeriodSegment[],
   income: ResolvedIncome,
-  disabilityRate: number
+  disabilityRate: number,
+  increaseRate?: number
 ): { rows: TrafficInjuryPeriodRow[]; total: number } {
   const monthlyNetIncome = income.monthlyNetAtCalculation;
   const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
@@ -17,7 +18,7 @@ export function calculateFuturePermanent(
     const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
     if (dayCount <= 0) continue;
 
-    const knRaw = knRawForPeriod(seg.periodIndex);
+    const knRaw = knRawForPeriod(seg.periodIndex, increaseRate);
     const discountRaw = discountRawForKn(knRaw);
     const increasedIncome = roundMoney(dailyNetIncome * dayCount * knRaw);
     const discountedIncome = roundMoney(increasedIncome / knRaw);

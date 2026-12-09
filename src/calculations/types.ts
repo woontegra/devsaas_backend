@@ -9,7 +9,11 @@ export type CalculationType =
   | "TRAFFIC_INJURY"
   | "TRAFFIC_DEATH"
   | "WORK_INJURY"
-  | "WORK_DEATH";
+  | "WORK_DEATH"
+  /** SGK rücu (yaralanma): şimdilik iş kazası yaralanma ile aynı yapıdadır. */
+  | "SGK_RECOURSE_INJURY"
+  /** SGK rücu (ölüm): iş kazası ölüm ile aynı yapıdadır. */
+  | "SGK_RECOURSE_DEATH";
 
 export type Gender = "male" | "female";
 export type IncomeAmountKind = "gross" | "net";
@@ -423,7 +427,7 @@ interface DraftBase {
 
 export interface TrafficInjuryDraft extends DraftBase {
   /** İş kazası yaralanma da aynı yapıyı ve aynı hesap motorunu kullanır. */
-  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY";
+  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY";
   parties: TrafficInjuryParties;
   liability: LiabilityBlock;
   disability: DisabilityBlock;
@@ -521,7 +525,7 @@ export interface EducationExpenseDeductionState {
 
 export interface TrafficDeathDraft extends DraftBase {
   /** İş kazası ölüm de aynı yapıyı ve aynı hesap motorunu kullanır. */
-  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH";
+  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH";
   employmentStatus: DeceasedEmploymentStatus;
   deceased: DeceasedPerson;
   deceasedFamilyInfo?: DeceasedFamilyInfo;
@@ -599,15 +603,15 @@ export interface WorkDeathDraft extends DraftBase {
 export type CalculationDraft = TrafficInjuryDraft | TrafficDeathDraft;
 
 export function isInjuryDraft(d: { calculationType?: unknown }): d is TrafficInjuryDraft {
-  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY";
+  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY" || d.calculationType === "SGK_RECOURSE_INJURY";
 }
 
 export function isDeathDraft(d: { calculationType?: unknown }): d is TrafficDeathDraft {
-  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH";
+  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH" || d.calculationType === "SGK_RECOURSE_DEATH";
 }
 
 export function isWorkCalculationType(t: unknown): boolean {
-  return t === "WORK_INJURY" || t === "WORK_DEATH";
+  return t === "WORK_INJURY" || t === "WORK_DEATH" || t === "SGK_RECOURSE_INJURY" || t === "SGK_RECOURSE_DEATH";
 }
 
 /** Geriye uyumluluk alias */

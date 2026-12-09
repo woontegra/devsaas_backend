@@ -378,7 +378,7 @@ function drawBlocks(doc: PdfDoc, layout: PdfLayout, blocks: ReportBlock[]): void
 export async function generateTrafficDeathPdfReport(model: TrafficDeathReportModel): Promise<Buffer> {
   return renderReportBlocksToPdf(
     buildTrafficDeathReportBlocks(model),
-    `${model.titleLines[0]?.startsWith("İŞ") ? "İş Kazası" : "Trafik Kazası"} Destekten Yoksun Kalma Tazminatı Hesap Raporu`
+    `${model.titleLines[0]?.startsWith("SGK") ? "SGK Rücu" : model.titleLines[0]?.startsWith("İŞ") ? "İş Kazası" : "Trafik Kazası"} Destekten Yoksun Kalma Tazminatı Hesap Raporu`
   );
 }
 

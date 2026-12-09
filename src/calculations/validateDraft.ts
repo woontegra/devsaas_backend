@@ -26,8 +26,10 @@ export function validateCalculationDraft(input: unknown): CalculationValidateRes
       return validateTrafficDeathDraft(input);
     // İş kazası sayfaları trafik sayfalarıyla aynı yapıdadır.
     case "WORK_INJURY":
+    case "SGK_RECOURSE_INJURY":
       return validateTrafficInjuryDraft(input);
     case "WORK_DEATH":
+    case "SGK_RECOURSE_DEATH":
       return validateTrafficDeathDraft(input);
     default:
       return {

@@ -408,7 +408,7 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  if (!isObject(input) || (input.calculationType !== "TRAFFIC_INJURY" && input.calculationType !== "WORK_INJURY")) {
+  if (!isObject(input) || (input.calculationType !== "TRAFFIC_INJURY" && input.calculationType !== "WORK_INJURY" && input.calculationType !== "SGK_RECOURSE_INJURY")) {
     return fail("Geçersiz trafik yaralanma taslağı.");
   }
   if (input.schemaVersion !== CALCULATION_SCHEMA_VERSION) {

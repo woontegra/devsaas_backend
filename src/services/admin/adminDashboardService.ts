@@ -15,6 +15,8 @@ const CALC_TYPES = [
   "TRAFFIC_DEATH",
   "WORK_INJURY",
   "WORK_DEATH",
+  "SGK_RECOURSE_INJURY",
+  "SGK_RECOURSE_DEATH",
 ] as const;
 
 const PAID_PLANS = new Set(["pro", "monthly", "yearly", "admin"]);

@@ -14,9 +14,11 @@ export function normalizeCalculationInput(draft: CalculationDraft): Record<strin
   switch (draft.calculationType) {
     case "TRAFFIC_INJURY":
     case "WORK_INJURY":
+    case "SGK_RECOURSE_INJURY":
       return normalizeTrafficInjuryInput(draft);
     case "TRAFFIC_DEATH":
     case "WORK_DEATH":
+    case "SGK_RECOURSE_DEATH":
       return normalizeTrafficDeathInput(draft);
     default:
       throw new UnsupportedHashCalculationTypeError(

@@ -40,6 +40,12 @@ function dataTable(
   };
 }
 
+function injuryTypeLabel(t: string): string {
+  if (t === "WORK_INJURY") return "İş Kazası Yaralanma";
+  if (t === "SGK_RECOURSE_INJURY") return "SGK Rücu Yaralanma";
+  return "Trafik Kazası Yaralanma";
+}
+
 const DEFENDANT_LABELS: Record<DefendantType, string> = {
   INDIVIDUAL_DRIVER: "Gerçek Kişi Şoför",
   INDIVIDUAL_VEHICLE_OWNER: "Gerçek Kişi Araç Sahibi",
@@ -305,7 +311,7 @@ function caregiverSection(result: TrafficInjuryCalculationResult): Block[] {
     );
   }
   if (c.futureRows.length > 0) {
-    blocks.push(subheading("Hesap tarihinden sonra (işleyecek dönem, artış ve iskonto)"));
+    blocks.push(subheading(`Hesap tarihinden sonra (işleyecek dönem, %${result.increaseRatePercent ?? 10} artış ve iskonto)`));
     blocks.push(
       dataTable(
         ["Başlangıç", "Bitiş", byMonth ? "Ay" : "Gün", "KN", "İskonto", byMonth ? "Aylık ücret" : "Günlük ücret", "Artırılmış", "Dönem tutarı"],
@@ -420,12 +426,12 @@ function formatPhaseLabel(phase: "ACTIVE" | "PASSIVE" | undefined): string {
   return "—";
 }
 
-const FUTURE_COLUMNS = [
+const futureColumns = (pct: number) => [
   "Başlangıç",
   "Bitiş",
   "Gün",
-  "%10 artış çarpanı (KN)",
-  "%10 iskonto çarpanı (1/KN)",
+  `%${pct} artış çarpanı (KN)`,
+  `%${pct} iskonto çarpanı (1/KN)`,
   "Günlük ücret",
   "İskontolu dönem geliri",
   "Maluliyet oranı",
@@ -462,10 +468,10 @@ function futureTable(result: TrafficInjuryCalculationResult): TableBlock {
   const rows = result.futurePeriods;
   const opts = { alignRightFrom: 2, weights: FUTURE_WEIGHTS, keepTogether: true };
   if (rows.length === 0) {
-    return dataTable(FUTURE_COLUMNS, [["—", "—", "—", "—", "—", "—", "—", "—", "Dönem yok"]], undefined, opts);
+    return dataTable(futureColumns(result.increaseRatePercent ?? 10), [["—", "—", "—", "—", "—", "—", "—", "—", "Dönem yok"]], undefined, opts);
   }
   return dataTable(
-    FUTURE_COLUMNS,
+    futureColumns(result.increaseRatePercent ?? 10),
     buildFutureTableRows(rows),
     ["", "", "", "", "", "", "", "Alt toplam", formatMoneyPlain(result.futurePermanentTotal)],
     opts
@@ -560,7 +566,7 @@ export function buildTrafficInjuryReportBlocks(
       kind: "title",
       lines: [
         "AKTÜERYA HESAP RAPORU",
-        `Hesap türü: ${draft.calculationType === "WORK_INJURY" ? "İş Kazası Yaralanma" : "Trafik Kazası Yaralanma"}`,
+        `Hesap türü: ${injuryTypeLabel(draft.calculationType)}`,
       ],
     },
 
@@ -721,7 +727,7 @@ export function buildTrafficInjuryReportBlocks(
           ] as Array<[string, string]>)),
     ]),
 
-    heading(draft.calculationType === "WORK_INJURY" ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame" : "11. ZMTS / Kasko / Garame"),
+    heading(draft.calculationType !== "TRAFFIC_INJURY" ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame" : "11. ZMTS / Kasko / Garame"),
     ...insuranceSection(draft, result),
 
     heading("12. Sonuç"),
@@ -750,7 +756,7 @@ export async function generateTrafficInjuryPdfReport(
 ): Promise<Buffer> {
   return renderReportBlocksToPdf(
     buildTrafficInjuryReportBlocks(draft, result),
-    `${draft.calculationType === "WORK_INJURY" ? "İş Kazası" : "Trafik Kazası"} Yaralanma Hesap Raporu`
+    `${injuryTypeLabel(draft.calculationType)} Hesap Raporu`
   );
 }
 
@@ -760,7 +766,7 @@ export function generateTrafficInjuryUdfReport(draft: TrafficInjuryDraft, result
 
 export function trafficInjuryReportFilename(draft: TrafficInjuryDraft, ext: "docx" | "pdf" | "udf" = "docx"): string {
   const base =
-    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : "trafik-yaralanma");
+    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : "trafik-yaralanma");
   const safe = base.replace(/[^\w\u00C0-\u024F.-]+/gu, "-").replace(/-+/g, "-");
   const date = draft.common.calculationDate || new Date().toISOString().slice(0, 10);
   return `aktüerya-${safe}-${date}.${ext}`;

@@ -4,6 +4,8 @@ import { prisma } from "../prisma/index.js";
 import { generateDenklestiriciReport } from "../reports/denklestirici/denklestiriciReport.js";
 import rateLimit from "express-rate-limit";
 import { authMiddleware } from "../middleware/authMiddleware.js";
+import { AnalyticsEventType } from "../services/analytics/eventTypes.js";
+import { trackEventAsync } from "../services/analytics/trackEvent.js";
 import type { AuthRequest } from "../middleware/authMiddleware.js";
 import { SUBSCRIPTION_REQUIRED_MESSAGE, hasActiveCalculationAccess } from "../services/calculationAccessService.js";
 import {
@@ -104,6 +106,12 @@ denklestiriciRouter.post("/run", authMiddleware, requireActiveAccess, shortLimit
   }
   try {
     const result = calculateDenklestirici(input);
+    trackEventAsync({
+      type: AnalyticsEventType.CALCULATION_RUN,
+      userId: (req as AuthRequest).user?.userId,
+      sessionId: (req as AuthRequest).user?.sid,
+      props: { calculationType: "DENKLESTIRICI" },
+    });
     res.json({ result });
   } catch (e) {
     console.error("[denklestirici] hesap hatası", e);
@@ -130,6 +138,12 @@ denklestiriciRouter.post("/report", authMiddleware, requireActiveAccess, shortLi
   try {
     const result = calculateDenklestirici(input);
     const buf = await generateDenklestiriciReport(result, meta, format);
+    trackEventAsync({
+      type: AnalyticsEventType.REPORT_CREATED,
+      userId: (req as AuthRequest).user?.userId,
+      sessionId: (req as AuthRequest).user?.sid,
+      props: { calculationType: "DENKLESTIRICI", format },
+    });
     const base = `denklestirici-adalet-${input.caseDate}`;
     res.setHeader(
       "Content-Type",

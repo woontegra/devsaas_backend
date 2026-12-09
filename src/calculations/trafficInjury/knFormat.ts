@@ -2,8 +2,16 @@
 
 export const WAGE_INCREASE_RATE = 1.1;
 
-export function knRawForPeriod(periodIndex: number): number {
-  return Math.pow(WAGE_INCREASE_RATE, periodIndex);
+/** SGK rücu yaralanma: %5 artış / %5 iskonto. */
+export const SGK_RECOURSE_INCREASE_RATE = 1.05;
+
+/** Hesap türüne göre artış/iskonto oranı (SGK rücu %5, diğerleri %10). */
+export function increaseRateFor(calculationType: string | undefined): number {
+  return calculationType === "SGK_RECOURSE_INJURY" ? SGK_RECOURSE_INCREASE_RATE : WAGE_INCREASE_RATE;
+}
+
+export function knRawForPeriod(periodIndex: number, rate: number = WAGE_INCREASE_RATE): number {
+  return Math.pow(rate, periodIndex);
 }
 
 export function discountRawForKn(knRaw: number): number {

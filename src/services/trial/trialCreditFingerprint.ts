@@ -73,6 +73,8 @@ export function isSupportedTrialFingerprintType(type: string): type is Calculati
     type === "TRAFFIC_INJURY" ||
     type === "TRAFFIC_DEATH" ||
     type === "WORK_INJURY" ||
-    type === "WORK_DEATH"
+    type === "WORK_DEATH" ||
+    type === "SGK_RECOURSE_INJURY" ||
+    type === "SGK_RECOURSE_DEATH"
   );
 }

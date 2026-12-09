@@ -12,6 +12,7 @@ import { resolveLifeExpectancy } from "./resolveLifeExpectancy.js";
 import { calculateInsuranceDeductions } from "./calculateInsuranceDeductions.js";
 import { calculateCaregiver } from "./calculateCaregiver.js";
 import { roundMoney } from "./money.js";
+import { increaseRateFor } from "./knFormat.js";
 import type { OtherExpenseRow, TrafficInjuryCalculationResult } from "./types.js";
 import { assertDisabilityStartDateForCalculation } from "../disabilityStartDateValidation.js";
 
@@ -43,7 +44,7 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     life.passivePhaseStartDate
   );
   const disabilityRate = draft.disability.permanentDisabilityRate ?? 0;
-  const future = calculateFuturePermanent(futureSegments, income, disabilityRate);
+  const future = calculateFuturePermanent(futureSegments, income, disabilityRate, increaseRateFor(draft.calculationType));
 
   const processedPeriods = [...temp.rows, ...processed.rows];
 
@@ -139,6 +140,8 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
       eventDateMinWage: income.eventDateMinWage,
     },
     dailyNetIncome: income.dailyNetAtCalculation,
+    /** İşleyecek dönem artış/iskonto oranı (%): SGK rücu 5, diğerleri 10. */
+    increaseRatePercent: Math.round((increaseRateFor(draft.calculationType) - 1) * 100),
     processedPeriods,
     temporaryIncapacityPeriods: temp.rows,
     futurePeriods: future.rows,

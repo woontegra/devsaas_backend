@@ -3,7 +3,7 @@ import type { CaregiverExpenseRow, TrafficInjuryDraft } from "../types.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "./dayCount360.js";
 import { addDaysIso, minIso, parseIsoDateParts, splitByMinWagePeriods } from "./dateUtils.js";
-import { discountRawForKn, knRawForPeriod } from "./knFormat.js";
+import { discountRawForKn, increaseRateFor, knRawForPeriod } from "./knFormat.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
 import type { CaregiverPeriodRow, CaregiverResult } from "./types.js";
 
@@ -137,7 +137,7 @@ export function calculateCaregiver(
       if (seg.endDate < futureStart) continue;
       const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
       if (dayCount <= 0) continue;
-      const kn = knRawForPeriod(seg.periodIndex);
+      const kn = knRawForPeriod(seg.periodIndex, increaseRateFor(draft.calculationType));
       const discountFactor = discountRawForKn(kn);
       const increasedAmount = roundMoney(amountFor(monthlyWage, dailyWage, dayCount) * kn);
       const discountedAmount = roundMoney(increasedAmount / kn);

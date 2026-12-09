@@ -240,7 +240,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  if (!isObject(input) || (input.calculationType !== "TRAFFIC_DEATH" && input.calculationType !== "WORK_DEATH")) {
+  if (!isObject(input) || (input.calculationType !== "TRAFFIC_DEATH" && input.calculationType !== "WORK_DEATH" && input.calculationType !== "SGK_RECOURSE_DEATH")) {
     return {
       valid: false,
       schemaVersion: CALCULATION_SCHEMA_VERSION,

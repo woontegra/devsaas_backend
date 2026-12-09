@@ -150,6 +150,8 @@ export interface InsuranceClaimContext {
 export interface TrafficInjuryCalculationResult {
   resolvedIncome: ResolvedIncomeInfo;
   dailyNetIncome: number;
+  /** İşleyecek dönem artış/iskonto oranı (%). Eski sonuçlarda yoktur (10 kabul edilir). */
+  increaseRatePercent?: number;
   processedPeriods: TrafficInjuryPeriodRow[];
   temporaryIncapacityPeriods: TrafficInjuryPeriodRow[];
   futurePeriods: TrafficInjuryPeriodRow[];

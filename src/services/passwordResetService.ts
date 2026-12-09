@@ -46,6 +46,26 @@ function appBaseUrl(): string {
   return raw.replace(/\/$/, "");
 }
 
+/**
+ * Yeni hesap için şifre belirleme bağlantısı üretir (hoş geldin e-postası).
+ * Kullanıcının açık eski bağlantıları geçersiz olur. Bağlantı tek kullanımlıktır.
+ */
+export async function createPasswordSetupLink(userId: string, ttlMs: number): Promise<string> {
+  const raw = randomBytes(32).toString("base64url");
+  await prisma.passwordResetToken.updateMany({
+    where: { userId, usedAt: null },
+    data: { usedAt: new Date() },
+  });
+  await prisma.passwordResetToken.create({
+    data: { userId, tokenHash: hashToken(raw), expiresAt: new Date(Date.now() + ttlMs) },
+  });
+  return `${appBaseUrl()}/sifre-sifirla?token=${encodeURIComponent(raw)}&ilk=1`;
+}
+
+export function appLoginUrl(): string {
+  return `${appBaseUrl()}/login`;
+}
+
 export async function requestPasswordReset(emailInput: unknown): Promise<{ status: number; body: ResetBody }> {
   if (typeof emailInput !== "string" || !isValidEmail(emailInput.trim())) {
     return { status: 400, body: { message: EMAIL_INVALID_MESSAGE } };

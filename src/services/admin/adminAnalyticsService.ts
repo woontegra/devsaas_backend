@@ -17,6 +17,8 @@ const CALC_TYPES = [
   "TRAFFIC_DEATH",
   "WORK_INJURY",
   "WORK_DEATH",
+  "SGK_RECOURSE_INJURY",
+  "SGK_RECOURSE_DEATH",
 ] as const;
 
 export type DateRangeInput = {
@@ -248,7 +250,7 @@ export async function getUsageAnalytics(range: DateRangeInput) {
 export async function getCalculationAnalytics(range: DateRangeInput) {
   const { from, to } = resolveDateRange(range);
 
-  const [calcs, deletedEvents, reportEvents, stepEvents] = await Promise.all([
+  const [calcs, deletedEvents, reportEvents, stepEvents, activityEvents] = await Promise.all([
     prisma.savedCalculation.findMany({
       where: { createdAt: { gte: from, lte: to } },
       select: {
@@ -285,15 +287,87 @@ export async function getCalculationAnalytics(range: DateRangeInput) {
       select: { type: true, props: true },
       take: 5000,
     }),
+    /* Kullanıcı bazlı: yapılan hesaplar ("Hesapla") ve alınan raporlar */
+    prisma.analyticsEvent.findMany({
+      where: {
+        type: { in: [AnalyticsEventType.CALCULATION_RUN, AnalyticsEventType.REPORT_CREATED] },
+        occurredAt: { gte: from, lte: to },
+        userId: { not: null },
+      },
+      select: { type: true, props: true, userId: true, occurredAt: true },
+      orderBy: { occurredAt: "desc" },
+      take: 20000,
+    }),
   ]);
 
-  const byType = CALC_TYPES.map((type) => {
+  const propsOf = (p: unknown): Record<string, unknown> =>
+    p && typeof p === "object" && !Array.isArray(p) ? (p as Record<string, unknown>) : {};
+  const activities = activityEvents.map((e) => {
+    const props = propsOf(e.props);
+    return {
+      userId: e.userId as string,
+      kind: e.type === AnalyticsEventType.CALCULATION_RUN ? ("RUN" as const) : ("REPORT" as const),
+      calculationType: typeof props.calculationType === "string" ? props.calculationType : "",
+      format: typeof props.format === "string" ? props.format : null,
+      at: e.occurredAt,
+    };
+  });
+  const runs = activities.filter((a) => a.kind === "RUN");
+
+  const userIds = [...new Set(activities.map((a) => a.userId))];
+  const [users, subs] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, name: true, email: true, role: true },
+    }),
+    prisma.subscription.findMany({
+      where: { userId: { in: userIds } },
+      orderBy: { expiresAt: "desc" },
+      select: { userId: true, isTrial: true },
+    }),
+  ]);
+  const userById = new Map(users.map((u) => [u.id, u]));
+  const trialByUser = new Map<string, boolean>();
+  for (const s of subs) if (!trialByUser.has(s.userId)) trialByUser.set(s.userId, s.isTrial);
+
+  const byUser = userIds
+    .map((id) => {
+      const mine = activities.filter((a) => a.userId === id);
+      const myRuns = mine.filter((a) => a.kind === "RUN");
+      const typeCounts: Record<string, number> = {};
+      for (const r of myRuns) typeCounts[r.calculationType] = (typeCounts[r.calculationType] ?? 0) + 1;
+      const u = userById.get(id);
+      return {
+        userId: id,
+        name: u?.name ?? null,
+        email: u?.email ?? "Silinmiş kullanıcı",
+        isAdmin: u?.role === "ADMIN",
+        isTrial: trialByUser.get(id) ?? null,
+        runs: myRuns.length,
+        reports: mine.length - myRuns.length,
+        byType: typeCounts,
+        lastAt: mine[0]?.at.toISOString() ?? null,
+        activities: mine.slice(0, 300).map((a) => ({
+          kind: a.kind,
+          calculationType: a.calculationType,
+          format: a.format,
+          at: a.at.toISOString(),
+        })),
+      };
+    })
+    .sort((a, b) => b.runs - a.runs || b.reports - a.reports);
+
+  const byType = [...CALC_TYPES, "DENKLESTIRICI"].map((type) => {
     const rows = calcs.filter((c) => c.calculationType === type);
+    const typeRuns = runs.filter((r) => r.calculationType === type);
     const completed = rows.filter((c) => c.status === "COMPLETED").length;
     const draft = rows.filter((c) => c.status === "DRAFT").length;
     const uniqueUsers = new Set(rows.map((r) => r.userId)).size;
     return {
       calculationType: type,
+      runs: typeRuns.length,
+      runUsers: new Set(typeRuns.map((r) => r.userId)).size,
+      reports: activities.filter((a) => a.kind === "REPORT" && a.calculationType === type).length,
       created: rows.length,
       completed,
       draft,
@@ -303,9 +377,10 @@ export async function getCalculationAnalytics(range: DateRangeInput) {
   });
 
   const byDay = emptyDaySeries(from, to);
-  for (const c of calcs) {
-    const k = dayKey(c.createdAt);
-    byDay.set(k, (byDay.get(k) ?? 0) + 1);
+  /* Günlük trend: yapılan hesaplar */
+  for (const r of runs) {
+    const k = dayKey(r.at);
+    if (byDay.has(k)) byDay.set(k, (byDay.get(k) ?? 0) + 1);
   }
 
   const stepOpen = new Map<string, number>();
@@ -341,6 +416,8 @@ export async function getCalculationAnalytics(range: DateRangeInput) {
   return {
     range: { from: from.toISOString(), to: to.toISOString() },
     totals: {
+      runs: runs.length,
+      runUsers: new Set(runs.map((r) => r.userId)).size,
       created: calcs.length,
       completed: calcs.filter((c) => c.status === "COMPLETED").length,
       draft: calcs.filter((c) => c.status === "DRAFT").length,
@@ -359,6 +436,7 @@ export async function getCalculationAnalytics(range: DateRangeInput) {
       mostOpened: topSteps(stepOpen),
       mostValidationFailed: topSteps(stepFail),
     },
+    byUser,
   };
 }
 

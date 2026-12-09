@@ -352,7 +352,30 @@ export async function createAdminUser(
     metadata: { email: user.email, role: user.role, plan, isTrial },
   });
 
-  return getAdminUserDetail(user.id);
+  /* Her yeni kullanıcıya hoş geldin e-postası: giriş bilgisi + şifre belirleme bağlantısı (7 gün). */
+  let welcomeMailSent = false;
+  if ((input.status ?? "ACTIVE") === "ACTIVE") {
+    try {
+      const { createPasswordSetupLink, appLoginUrl } = await import("../passwordResetService.js");
+      const { deliverWelcomeMail } = await import("../auth/welcomeMail.js");
+      const linkValidDays = 7;
+      const setupLink = await createPasswordSetupLink(user.id, linkValidDays * 24 * 60 * 60 * 1000);
+      welcomeMailSent = await deliverWelcomeMail({
+        to: user.email,
+        name: input.name?.trim() || null,
+        isTrial,
+        expiresAt,
+        setupLink,
+        loginUrl: appLoginUrl(),
+        linkValidDays,
+      });
+    } catch {
+      console.error("[admin] welcome mail failed");
+    }
+  }
+
+  const detail = await getAdminUserDetail(user.id);
+  return Object.assign(detail, { welcomeMailSent });
 }
 
 export type PatchAdminUserInput = {
