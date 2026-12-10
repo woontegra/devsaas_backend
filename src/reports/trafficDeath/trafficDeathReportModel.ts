@@ -3,6 +3,7 @@
  * Yalnızca hesap motorunun ürettiği sonucu ve girdideki kimlik alanlarını biçimler.
  * Pay, faiz, kusur, evlenme oranı ve tazminat burada yeniden hesaplanmaz.
  */
+import { funeralAidExplainLines, sgkExplainLines } from "../../calculations/psdRule.js";
 import type { PersonLifeProfile } from "../../calculations/trafficDeath/supportPeriods/personLifeTypes.js";
 import type {
   TrafficDeathCalculationResult,
@@ -161,10 +162,15 @@ export interface TrafficDeathReportModel {
   educationExpenseNote: string | null;
   lossCalculation: ReportGrid;
   lossInsurance: ReportGrid;
+  /** Peşin sermaye değeri mahsubunun ara adımları (hak sahibi başına) */
+  psdFormulas: string[];
   garame: GarameReport[];
   otherItems: Array<[string, string]> | null;
   /** Diğer kalem yoksa bölüm numarası atlanmaz. */
   conclusionTitle: string;
+  /** SGK rücu: SGK'nın ödedikleri ve faizi (yalnız SGK rücu ölüm dosyasında) */
+  sgkRecourse?: import("../../calculations/sgkRecourse.js").SgkRecourseResult;
+  sgkRecourseHeading?: string;
   finals: ReportGrid;
   closing: string;
   /** Sonuç: giriş cümlesi, numaralı kalemler ve kapanış. */
@@ -205,8 +211,11 @@ function shareCell(fraction: string | null | undefined, percentage: number | nul
   return `${frac} (${pct})`;
 }
 
+/** SGK rücu ölüm dosyasında davacı SGK'dır; hak sahipleri "Hak sahibi" olarak yazılır. */
+let sgkRecourseReport = false;
+
 function statusLabel(status: string | null | undefined): string {
-  if (status === "PLAINTIFF") return "Davacı";
+  if (status === "PLAINTIFF") return sgkRecourseReport ? "Hak sahibi" : "Davacı";
   if (status === "OUT_OF_CASE") return "Dava Dışı";
   return "—";
 }
@@ -386,6 +395,7 @@ export function buildTrafficDeathReportModel(
   result: TrafficDeathCalculationResult,
   now = new Date()
 ): TrafficDeathReportModel {
+  sgkRecourseReport = draft.calculationType === "SGK_RECOURSE_DEATH";
   const shownIds = new Set(result.claimantLosses.map((c) => c.claimantId));
   const withStatus = (row: { claimantName: string; relationLabel?: string | null; claimantStatus?: string | null }) =>
     claimantLabel(row.claimantName, row.relationLabel) + (row.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : "");
@@ -402,6 +412,7 @@ export function buildTrafficDeathReportModel(
     ["Kaza Tarihi", eventDate],
     ["Hesap Tarihi", calculationDate],
     ["Müteveffa", deceasedName],
+    ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["Davacı", "Sosyal Güvenlik Kurumu (SGK)"]] as Array<[string, string]>) : []),
   ];
   const fileName = draft.common.internalFileName?.trim();
   if (fileName) metaRows.push(["Dosya / Hesap Adı", fileName]);
@@ -798,7 +809,21 @@ export function buildTrafficDeathReportModel(
   const otherItems: Array<[string, string]> = [];
   positiveMoney("Ölüm öncesi tedavi giderleri (kusur sonrası)", result.deathExpenses.preDeathTreatment, otherItems);
   positiveMoney("Diğer ölüm öncesi giderler (kusur sonrası)", result.deathExpenses.otherExpenses, otherItems);
-  positiveMoney("Cenaze giderleri (kusur sonrası)", result.deathExpenses.funeralCost, otherItems);
+  const de = result.deathExpenses;
+  if (de.funeralAidInfo && de.funeralAidRule) {
+    positiveMoney("Cenaze giderleri (kusur sonrası)", de.funeralCostAfterFault ?? 0, otherItems);
+    otherItems.push(["SGK cenaze ödeneği", formatMoney(de.funeralAidAmount ?? 0)]);
+    for (const l of funeralAidExplainLines(de.funeralAidInfo, de.funeralAidRule, formatMoney)) otherItems.push([l, ""]);
+    if ((de.funeralAidDeduction ?? 0) > 0) {
+      otherItems.push(["Cenaze ödeneği mahsubu", `− ${formatMoney(de.funeralAidDeduction ?? 0)}`]);
+      otherItems.push(["Cenaze giderleri (cenaze ödeneği sonrası)", formatMoney(de.funeralCost)]);
+    }
+  } else {
+    positiveMoney("Cenaze giderleri (kusur sonrası)", de.funeralCost, otherItems);
+  }
+  for (const c of de.sgkCoveredExpenses ?? []) {
+    otherItems.push([`${c.name} (SGK karşıladı, hesaba katılmadı)`, formatMoney(c.amount)]);
+  }
   if ((result.deathExpenses.grossTotal ?? 0) > 0 || result.deathExpenses.total > 0) {
     const rate = result.deceasedFaultRate;
     const included = Math.round((100 - Math.max(0, Math.min(100, rate))) * 100) / 100;
@@ -811,7 +836,7 @@ export function buildTrafficDeathReportModel(
       `Müteveffanın %${rateLabel} kusur oranı düşülerek giderlerin %${includedLabel}'i hesaplamaya dahil edilmiştir.`,
     ]);
   }
-  positiveMoney("Peşin sermaye değeri (kusur sonrası mahsup)", result.psdDeductibleAfterFault, otherItems);
+  positiveMoney("Peşin sermaye değeri mahsubu", result.psdDeductibleAfterFault, otherItems);
 
   const ratio4 = (r: number) => r.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
   const garame: GarameReport[] = (["zmts", "casco", "work"] as const).flatMap((kind) => {
@@ -908,7 +933,7 @@ export function buildTrafficDeathReportModel(
     // Sonuç maddelerine yalnız davacılar yazılır; dava dışı kişiler tablolarda ve garamede görünür.
     if (row.claimantStatus === "OUT_OF_CASE") continue;
     const relation = (row.relationLabel || "hak sahibi").toLocaleLowerCase("tr-TR");
-    const who = `Davacı ${relation}`;
+    const who = sgkRecourseReport ? `Hak sahibi ${relation}` : `Davacı ${relation}`;
     conclusionItems.push(
       `${who} ${row.claimantName} için hesaplanan destekten yoksun kalma tazminatı ${formatMoney(row.lossAfterInsurancePayments ?? row.lossAfterMarriageProbability)},`
     );
@@ -929,7 +954,11 @@ export function buildTrafficDeathReportModel(
   if (result.deathExpenses.otherExpenses > 0) {
     conclusionItems.push(`Diğer ölüm öncesi giderler, ${faultText} ${formatMoney(result.deathExpenses.otherExpenses)},`);
   }
-  if (result.deathExpenses.funeralCost > 0) {
+  if ((result.deathExpenses.funeralAidDeduction ?? 0) > 0) {
+    conclusionItems.push(
+      `${funeralName}, ${faultText} ${formatMoney(result.deathExpenses.funeralCostAfterFault ?? 0)}, SGK cenaze ödeneğinin ${formatMoney(result.deathExpenses.funeralAidDeduction ?? 0)}'lik kısmı düşüldükten sonra ${formatMoney(result.deathExpenses.funeralCost)},`
+    );
+  } else if (result.deathExpenses.funeralCost > 0) {
     conclusionItems.push(`${funeralName}, ${faultText} ${formatMoney(result.deathExpenses.funeralCost)},`);
   }
   // Garame: sigorta şirketinden istenebilecek tutarlar en altta.
@@ -1013,10 +1042,18 @@ export function buildTrafficDeathReportModel(
         ],
       ],
     },
+    psdFormulas: result.psdRule
+      ? result.claimantLosses
+          .filter((r) => (r.capitalValueAmount ?? 0) > 0)
+          .flatMap((r) => [
+            `${withStatus(r)} — ilk peşin sermaye değeri ${formatMoney(r.capitalValueAmount ?? 0)}:`,
+            ...sgkExplainLines(r.capitalValueAmount ?? 0, r.capitalValueFaultApplied ?? 0, result.psdRule!, formatMoney),
+          ])
+      : [],
     lossInsurance: {
       columns: [
         "Hak Sahibi",
-        "Peşin Sermaye Değeri (kusur sonrası)",
+        "Peşin Sermaye Değeri (mahsup edilen)",
         "Sigorta Şirketinden Ödenen",
         "Kasko Şirketinden Ödenen",
         ...(hasWorkPayments ? ["İş Kazası Sigortasından Ödenen"] : []),
@@ -1038,7 +1075,19 @@ export function buildTrafficDeathReportModel(
     },
     garame,
     otherItems: otherItems.length > 0 ? otherItems : null,
-    conclusionTitle: otherItems.length > 0 ? "12. SONUÇ" : "11. SONUÇ",
+    conclusionTitle: result.sgkRecourse
+      ? otherItems.length > 0
+        ? "13. SONUÇ"
+        : "12. SONUÇ"
+      : otherItems.length > 0
+        ? "12. SONUÇ"
+        : "11. SONUÇ",
+    ...(result.sgkRecourse
+      ? {
+          sgkRecourse: result.sgkRecourse,
+          sgkRecourseHeading: otherItems.length > 0 ? "12. SGK'NIN ÖDEDİKLERİ VE FAİZ" : "11. SGK'NIN ÖDEDİKLERİ VE FAİZ",
+        }
+      : {}),
     finals: {
       columns: ["Hak Sahibi / Kalem", "Yakınlık", "Durumu", "Tutar"],
       rows: finalRows,

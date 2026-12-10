@@ -1,3 +1,5 @@
+import { sgkExplainLines } from "../../calculations/psdRule.js";
+import { sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
 import type { DefendantParty, DefendantType, IncomeMode, TrafficInjuryDraft } from "../../calculations/types.js";
 import type { TrafficInjuryCalculationResult, TrafficInjuryPeriodRow, InsuranceDeductionGroup } from "../../calculations/trafficInjury/types.js";
 import { computeEffectiveTemporaryRange } from "../../calculations/tempIncapacityPeriodUtils.js";
@@ -203,7 +205,7 @@ function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryC
 
   let temp = `Geçici iş göremezlik zararı ${formatMoney(result.temporaryIncapacityTotal)} olup, ${fault} ${formatMoney(result.temporaryIncapacityAfterFault)}`;
   if ((result.socialAidApplied ?? 0) > 0) {
-    temp += `, sosyal yardım ödeneğinin davacı kusuru dışında kalan ${formatMoney(result.socialAidApplied ?? 0)}'lik kısmı düşüldükten sonra ${formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)}`;
+    temp += `, sosyal yardım ödeneğinin ${formatMoney(result.socialAidApplied ?? 0)}'lik kısmı düşüldükten sonra ${formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)}`;
   }
   items.push(`${temp},`);
   items.push(`İşlemiş dönem sürekli iş göremezlik zararı ${formatMoney(result.processedPermanentTotal)},`);
@@ -215,7 +217,7 @@ function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryC
   const psd = result.psdDeductibleAfterFault ?? 0;
   if (psd > 0) {
     maluliyet = result.permanentAfterPSD ?? r2(maluliyet - psd);
-    items.push(`Peşin sermaye değerinin kusur sonrası ${formatMoney(psd)}'lik kısmı düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
+    items.push(`Peşin sermaye değerinin ${formatMoney(psd)}'lik kısmı düşüldükten sonra sürekli iş göremezlik zararı ${formatMoney(maluliyet)},`);
   }
   const zmts = result.insuranceDeductions.zmts.deductionTotal;
   const casco = result.insuranceDeductions.casco.deductionTotal;
@@ -283,8 +285,8 @@ function caregiverSection(result: TrafficInjuryCalculationResult): Block[] {
         c.wageMode === "custom"
           ? `${formatMoney(c.customMonthlyWage ?? 0)} (girilen sabit tutar)`
           : [...c.processedRows, ...c.futureRows].some((r) => r.wageOverridden)
-            ? "Net asgari ücret; (*) işaretli dönemlerde girilen farklı ücret"
-            : "Net asgari ücret (her dönem kendi tutarıyla)",
+            ? "Brüt asgari ücret; (*) işaretli dönemlerde girilen farklı ücret"
+            : "Brüt asgari ücret (her dönem kendi tutarıyla)",
       ],
     ]),
   ];
@@ -347,9 +349,21 @@ function otherExpenseTitle(kind: "HOSPITAL" | "TRAVEL", name: string): string {
 
 function otherExpensesSection(result: TrafficInjuryCalculationResult): Block[] {
   const rows = result.otherExpenses ?? [];
-  if (rows.length === 0) return [];
+  const covered = result.sgkCoveredExpenses ?? [];
+  const coveredBlock: Block[] =
+    covered.length > 0
+      ? [
+          bodyParagraph("SGK'nın karşıladığı aşağıdaki hastane giderleri zarar olarak hesaba katılmamıştır:"),
+          dataTable(
+            ["Masraf", "Tutar"],
+            covered.map((c) => [otherExpenseTitle("HOSPITAL", c.name), formatMoney(c.amount)])
+          ),
+        ]
+      : [];
+  if (rows.length === 0) return covered.length > 0 ? [heading("9-B. Diğer Masraflar"), ...coveredBlock] : [];
   return [
     heading("9-B. Diğer Masraflar"),
+    ...coveredBlock,
     dataTable(
       ["Masraf", "Tutar", `Davacı kusuru (${formatPercent(result.injuredFaultRate)})`, "Kusur sonrası"],
       rows.map((r) => [
@@ -575,7 +589,12 @@ export function buildTrafficInjuryReportBlocks(
       ["Dosya adı", draft.common.internalFileName?.trim() || "—"],
       ["Mahkeme", draft.common.courtName?.trim() || "—"],
       ["Esas no", draft.common.caseNumber?.trim() || "—"],
-      ["Davacı", plaintiffName(draft)],
+      ...(draft.calculationType === "SGK_RECOURSE_INJURY"
+        ? ([
+            ["Davacı", "Sosyal Güvenlik Kurumu (SGK)"],
+            ["Sigortalı (zarar gören)", plaintiffName(draft)],
+          ] as Array<[string, string]>)
+        : ([["Davacı", plaintiffName(draft)]] as Array<[string, string]>)),
       [
         "Davalılar",
         draft.parties.defendants.length > 0
@@ -586,7 +605,7 @@ export function buildTrafficInjuryReportBlocks(
       ["Hesap tarihi", formatDateIso(draft.common.calculationDate)],
     ]),
 
-    heading("3. Davacı Bilgileri"),
+    heading(draft.calculationType === "SGK_RECOURSE_INJURY" ? "3. Sigortalı Bilgileri" : "3. Davacı Bilgileri"),
     kvTable([
       ["Ad soyad", plaintiffName(draft)],
       ["Doğum tarihi", formatDateIso(draft.parties.plaintiff.birthDate)],
@@ -656,10 +675,13 @@ export function buildTrafficInjuryReportBlocks(
       ...((result.socialAidApplied ?? 0) > 0
         ? ([
             ["Sosyal yardım (geçici iş göremezlik) ödeneği", formatMoney(result.socialAidTotal ?? 0)],
-            [
-              `Düşülen kısım (davacı kusuru %${result.injuredFaultRate} hariç)`,
-              formatMoney(result.socialAidApplied ?? 0),
-            ],
+            ...(result.socialAidRule
+              ? sgkExplainLines(result.socialAidTotal ?? 0, result.socialAidFaultApplied ?? 0, result.socialAidRule, formatMoney, "Sosyal yardım ödeneği").map((l) => [l, ""] as [string, string])
+              : []),
+            ...((result.socialAidApplied ?? 0) < (result.socialAidDeductible ?? 0)
+              ? ([["Düşülebilecek tutar geçici iş göremezlik zararıyla sınırlıdır", ""]] as Array<[string, string]>)
+              : []),
+            ["Sosyal yardım ödeneği mahsubu", `− ${formatMoney(result.socialAidApplied ?? 0)}`],
             ["Ödenek sonrası geçici İG", formatMoney(result.temporaryIncapacityAfterSocialAid ?? 0)],
           ] as Array<[string, string]>)
         : []),
@@ -688,10 +710,11 @@ export function buildTrafficInjuryReportBlocks(
             ["Kusur sonrası maluliyet", formatMoney(result.permanentAfterFault)],
             ...((result.psdDeductibleAfterFault ?? 0) > 0
               ? [
-                  [
-                    `Peşin sermaye değeri (${formatMoney(result.psdTotal)} × %${Math.round((100 - result.injuredFaultRate) * 100) / 100})`,
-                    `− ${formatMoney(result.psdDeductibleAfterFault)}`,
-                  ],
+                  ["Peşin sermaye değeri (ilk PSD)", formatMoney(result.psdTotal)],
+                  ...(result.psdRule
+                    ? sgkExplainLines(result.psdTotal, result.psdFaultApplied ?? 0, result.psdRule, formatMoney).map((l) => [l, ""] as [string, string])
+                    : []),
+                  ["Peşin sermaye değeri mahsubu", `− ${formatMoney(result.psdDeductibleAfterFault)}`],
                   ["PSD sonrası maluliyet", formatMoney(result.permanentAfterPSD)],
                 ]
               : []),
@@ -730,7 +753,13 @@ export function buildTrafficInjuryReportBlocks(
     heading(draft.calculationType !== "TRAFFIC_INJURY" ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame" : "11. ZMTS / Kasko / Garame"),
     ...insuranceSection(draft, result),
 
-    heading("12. Sonuç"),
+    ...(result.sgkRecourse
+      ? sgkRecourseReportBlocks(result.sgkRecourse, {
+          headingText: "12. SGK'nın Ödedikleri ve Faiz",
+          ceilingLabel: "Sigortalının kusur sonrası maluliyet zararı (işverenden isteyebileceği)",
+        })
+      : []),
+    heading(result.sgkRecourse ? "13. Sonuç" : "12. Sonuç"),
     ...buildConclusionBlocks(draft, result),
     { kind: "paragraph", text: `Rapor oluşturulma: ${formatReportTimestamp()}`, note: true },
     { kind: "paragraph", text: RESPONSIBILITY_NOTE, note: true },

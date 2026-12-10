@@ -1,3 +1,4 @@
+import { sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
 /**
  * TRAFFIC_DEATH rapor düzeni. Word ve PDF aynı blok sırasını, tablo bölünmelerini ve
  * sütun ağırlıklarını buradan alır; tasarım iki çıktıda ayrışmaz.
@@ -213,7 +214,8 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
       model.lossCalculation.columns.length > 6 ? [1.15, 1, 1, 1, 1, 1.08, 1.08] : [1.15, 1, 1, 1, 1.08, 1.08]
     ),
     { kind: "subheading", text: "10.2 Sigorta Mahsupları ve Kalan Zarar" },
-    table(model.lossInsurance, 1, model.lossInsurance.columns.length > 5 ? [1.5, 1, 1, 1, 1, 1.1] : [1.6, 1, 1, 1, 1.1])
+    table(model.lossInsurance, 1, model.lossInsurance.columns.length > 5 ? [1.5, 1, 1, 1, 1, 1.1] : [1.6, 1, 1, 1, 1.1]),
+    ...model.psdFormulas.map((text): ReportBlock => ({ kind: "paragraph", text, formula: true }))
   );
 
   model.garame.forEach((g, i) => {
@@ -233,6 +235,15 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
 
   if (model.otherItems) {
     push({ kind: "heading", text: "11. DİĞER HESAP KALEMLERİ" }, { kind: "kv", rows: model.otherItems });
+  }
+
+  if (model.sgkRecourse) {
+    push(
+      ...sgkRecourseReportBlocks(model.sgkRecourse, {
+        headingText: model.sgkRecourseHeading ?? "SGK'NIN ÖDEDİKLERİ VE FAİZ",
+        ceilingLabel: "Hak sahiplerinin kusur sonrası destek zararı (isteyebilecekleri)",
+      })
+    );
   }
 
   push(

@@ -1,5 +1,7 @@
 import type { TrafficInjuryDraft } from "../types.js";
-import { applyCapitalValueDeduction } from "./applyCapitalValueDeduction.js";
+import { resolvePsdRule, resolveSocialAidRule, sgkDeduction } from "../psdRule.js";
+import { calculateSgkRecourse } from "../sgkRecourse.js";
+import { isWorkCalculationType } from "../types.js";
 import { applyFault } from "./applyFault.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
 import { buildProcessedWindow } from "./buildProcessedPeriods.js";
@@ -58,7 +60,7 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
   // Hastane ve yol masrafları: her biri ayrı ayrı davacı kusuru düşülerek nihai tazminata eklenir.
   const injuredFaultForExpenses = draft.liability.injuredFaultRatio ?? 0;
   const otherExpenses: OtherExpenseRow[] = [
-    ...(draft.hospitalExpenses ?? []).map((e) => ({ kind: "HOSPITAL" as const, e })),
+    ...(draft.hospitalExpenses ?? []).filter((e) => e.paidBy !== "SGK").map((e) => ({ kind: "HOSPITAL" as const, e })),
     ...(draft.travelExpenses ?? []).map((e) => ({ kind: "TRAVEL" as const, e })),
   ]
     .filter(({ e }) => typeof e.amount === "number" && e.amount > 0)
@@ -72,6 +74,10 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
         afterFault: f.totalAfterFault,
       };
     });
+  // SGK'nın karşıladığı hastane giderleri zarar olarak hesaba girmez; raporda bilgi olarak yazılır.
+  const sgkCoveredExpenses = (draft.hospitalExpenses ?? [])
+    .filter((e) => e.paidBy === "SGK" && typeof e.amount === "number" && e.amount > 0)
+    .map((e) => ({ name: e.name?.trim() || "", amount: roundMoney(e.amount) }));
   const otherExpensesTotal = roundMoney(otherExpenses.reduce((s, r) => s + r.amount, 0));
   const otherExpensesFaultDeduction = roundMoney(otherExpenses.reduce((s, r) => s + r.faultDeduction, 0));
   const otherExpensesAfterFault = roundMoney(otherExpenses.reduce((s, r) => s + r.afterFault, 0));
@@ -103,10 +109,28 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     ),
   };
 
-  // Sosyal yardım (SGK geçici iş göremezlik) ödeneği: davacının kusuru dışında kalan kısmı
-  // kusur sonrası geçici iş göremezlik zararından düşülür (0'ın altına inmez).
+  // PSD ve sosyal yardım ödeneği için ortak mahsup kuralı (trafik: tamamı/yarısı/düşülmesin;
+  // iş kazası: işveren / üçüncü kişi payı).
+  const defendantTypes = new Map((draft.parties?.defendants ?? []).map((d) => [d.id, d.type as string]));
+  const ruleParams = {
+    work: isWorkCalculationType(draft.calculationType),
+    parties: (draft.liability?.parties ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      type: defendantTypes.get(p.id) ?? "",
+      faultRate: p.faultRatio,
+    })),
+    externalFaultRate: draft.liability?.externalFaultRatio ?? 0,
+    settings: draft.psdSettings,
+  };
+  const psdRule = resolvePsdRule(ruleParams);
+
+  // Sosyal yardım (SGK geçici iş göremezlik) ödeneği: varsayılan ödenek × kusur (yarım kuralı yok,
+  // isteyen "yarısı" seçer); kusur sonrası geçici iş göremezlik zararından düşülür (0'ın altına inmez).
   const socialAidTotal = sumPsd(draft.sosyalYardimOdenekleri ?? []);
-  const socialAidDeductible = roundMoney(socialAidTotal * (1 - fault.injuredFaultRate / 100));
+  const socialAidFaultApplied = sumPsd((draft.sosyalYardimOdenekleri ?? []).filter((d) => d.faultApplied));
+  const aidRule = resolveSocialAidRule(ruleParams);
+  const socialAidDeductible = sgkDeduction(socialAidTotal, socialAidFaultApplied, aidRule);
   const socialAidApplied = roundMoney(Math.min(socialAidDeductible, temporaryFault.totalAfterFault));
   const temporaryIncapacityAfterSocialAid = roundMoney(temporaryFault.totalAfterFault - socialAidApplied);
   const totalAfterSocialAid = roundMoney(fault.totalAfterFault - socialAidApplied);
@@ -114,9 +138,30 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
   // PSD, ZMTS ve Kasko yalnızca kusur sonrası MALULİYET zararından düşülür (0'ın altına inmez).
   // Geçici iş göremezlik (ödenek sonrası) ve bakıcı gideri olduğu gibi kalır.
   const psdTotal = sumPsd(draft.capitalValueDocuments);
-  const psdOnPermanent = applyCapitalValueDeduction(permanentFault.totalAfterFault, psdTotal, fault.injuredFaultRate);
+  const psdFaultApplied = sumPsd(draft.capitalValueDocuments.filter((d) => d.faultApplied));
+  const psdDeduction = sgkDeduction(psdTotal, psdFaultApplied, psdRule);
+  const psdOnPermanent = {
+    psdTotal: roundMoney(psdTotal),
+    psdDeductibleAfterFault: psdDeduction,
+    totalAfterPSD: Math.max(0, roundMoney(permanentFault.totalAfterFault - psdDeduction)),
+  };
   const permanentAfterPSD = psdOnPermanent.totalAfterPSD;
   const insurance = calculateInsuranceDeductions(draft, permanentAfterPSD, warnings);
+  // SGK rücu: SGK'nın ödediklerinden davalıların payı ve faizi; üst sınır işçinin kusur sonrası maluliyet zararı.
+  const sgkRecourse =
+    draft.calculationType === "SGK_RECOURSE_INJURY"
+      ? calculateSgkRecourse(
+          draft.sgkRecourse,
+          {
+            death: false,
+            parties: ruleParams.parties,
+            externalFaultRate: ruleParams.externalFaultRate,
+            calculationDate: draft.common.calculationDate,
+            ceilingAmount: permanentFault.totalAfterFault,
+          },
+          warnings
+        )
+      : undefined;
   const permanentAfterInsurance = insurance.finalCompensationAfterInsurance;
   const otherAfterDeductions = roundMoney(
     temporaryIncapacityAfterSocialAid + caregiverFault.totalAfterFault + otherExpensesAfterFault
@@ -165,6 +210,7 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     caregiver,
     caregiverTotal,
     otherExpenses,
+    ...(sgkCoveredExpenses.length > 0 ? { sgkCoveredExpenses } : {}),
     otherExpensesTotal,
     otherExpensesFaultDeduction,
     otherExpensesAfterFault,
@@ -172,6 +218,10 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     caregiverAfterFault: caregiverFault.totalAfterFault,
     psdTotal: psd.psdTotal,
     psdDeductibleAfterFault: psd.psdDeductibleAfterFault,
+    psdRule: psdTotal > 0 ? psdRule : undefined,
+    psdFaultApplied: psdFaultApplied > 0 ? psdFaultApplied : undefined,
+    socialAidRule: socialAidTotal > 0 ? aidRule : undefined,
+    socialAidFaultApplied: socialAidFaultApplied > 0 ? socialAidFaultApplied : undefined,
     totalAfterPSD: psd.totalAfterPSD,
     lifeExpectancy: life,
     permanentDisabilityRate: disabilityRate,
@@ -197,6 +247,7 @@ export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjury
     },
     temporaryIncapacityGapIgnored: gapIgnored,
     temporaryIncapacityEffectiveRange,
+    ...(sgkRecourse ? { sgkRecourse } : {}),
     warnings,
   };
 }

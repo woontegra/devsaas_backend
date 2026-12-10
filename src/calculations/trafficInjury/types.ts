@@ -181,6 +181,8 @@ export interface TrafficInjuryCalculationResult {
   totalAfterSocialAid?: number;
   /** Hastane ve yol masrafları (her biri ayrı kusur indirimiyle nihai tazminata eklenir) */
   otherExpenses?: OtherExpenseRow[];
+  /** SGK'nın karşıladığı (hesaba girmeyen) hastane giderleri */
+  sgkCoveredExpenses?: Array<{ name: string; amount: number }>;
   otherExpensesTotal?: number;
   otherExpensesFaultDeduction?: number;
   otherExpensesAfterFault?: number;
@@ -191,6 +193,14 @@ export interface TrafficInjuryCalculationResult {
   caregiverAfterFault: number;
   psdTotal: number;
   psdDeductibleAfterFault: number;
+  /** PSD mahsup kuralı ve ara adımları (rapor/ekran için) */
+  psdRule?: import("../psdRule.js").PsdRuleResult;
+  socialAidRule?: import("../psdRule.js").PsdRuleResult;
+  /** SGK rücu: davalılardan istenebilecek kalemler ve faizi */
+  sgkRecourse?: import("../sgkRecourse.js").SgkRecourseResult;
+  /** SGK'nın kusur uyguladığı (olduğu gibi düşülen) PSD / ödenek tutarı */
+  psdFaultApplied?: number;
+  socialAidFaultApplied?: number;
   totalAfterPSD: number;
   lifeExpectancy: LifeExpectancyInfo;
   /** Motor tarafından çözümlenen maluliyet oranı (%) */

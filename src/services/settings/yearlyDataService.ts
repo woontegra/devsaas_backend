@@ -9,7 +9,9 @@
 
 import { prisma } from "../../prisma/index.js";
 import { NET_MIN_WAGE_PERIODS, type MinWagePeriod } from "../../data/netMinWage.js";
+import { applyGrossMinWageYears } from "../../data/grossMinWage.js";
 import { LEGAL_INTEREST_RATE_PERIODS, type LegalInterestRatePeriod } from "../../data/legalInterestRates.js";
+import { ADVANCE_INTEREST_RATE_PERIODS } from "../../data/advanceInterestRates.js";
 import { DK_MIN_WAGE, type MinWageRow } from "../../data/denklestirici/minWage.js";
 import { DK_MONTHLY, type MonthlyRow } from "../../data/denklestirici/monthly.js";
 import { DK_CIVIL_SERVANT, type CivilServantRow } from "../../data/denklestirici/civilServant.js";
@@ -37,17 +39,28 @@ export type YearlyGrossToNetRow = {
 export type YearlyData = {
   netMinWage: YearlyMinWageRow[];
   legalInterest: YearlyLegalInterestRow[];
+  /** Avans (ticari) faiz oranı — TCMB avans işlemlerinde uygulanan oran */
+  advanceInterest: YearlyLegalInterestRow[];
   zmtsLimits: YearlyZmtsLimitRow[];
   dkIndexes: YearlyIndexRow[];
   civilServant: YearlyCivilServantRow[];
   grossToNet: YearlyGrossToNetRow[];
 };
 
-const empty = (): YearlyData => ({ netMinWage: [], legalInterest: [], zmtsLimits: [], dkIndexes: [], civilServant: [], grossToNet: [] });
+const empty = (): YearlyData => ({
+  netMinWage: [],
+  legalInterest: [],
+  advanceInterest: [],
+  zmtsLimits: [],
+  dkIndexes: [],
+  civilServant: [],
+  grossToNet: [],
+});
 
 /** Programdaki (kodda yazan) tabloların ilk hali — her uygulamada bunun üstüne kurulur. */
 const BASE_MIN_WAGE: MinWagePeriod[] = NET_MIN_WAGE_PERIODS.map((p) => ({ ...p }));
 const BASE_LEGAL_INTEREST: LegalInterestRatePeriod[] = LEGAL_INTEREST_RATE_PERIODS.map((p) => ({ ...p }));
+const BASE_ADVANCE_INTEREST: LegalInterestRatePeriod[] = ADVANCE_INTEREST_RATE_PERIODS.map((p) => ({ ...p }));
 const BASE_DK_MIN_WAGE: MinWageRow[] = DK_MIN_WAGE.map((r) => [...r] as MinWageRow);
 const BASE_DK_MONTHLY: MonthlyRow[] = DK_MONTHLY.map((r) => [...r] as MonthlyRow);
 const BASE_DK_CIVIL: CivilServantRow[] = DK_CIVIL_SERVANT.map((r) => ({ ...r }));
@@ -88,6 +101,13 @@ export function normalizeYearlyData(raw: unknown): YearlyData {
     const row = r as Partial<YearlyLegalInterestRow>;
     if (!isIso(row.startDate)) fail(`Yasal faiz ${i + 1}. satır: başlangıç tarihi doğru girilmelidir.`);
     if (!isPositive(row.annualRatePercent) || (row.annualRatePercent as number) > 1000) fail(`Yasal faiz ${i + 1}. satır: oran sıfırdan büyük olmalıdır.`);
+    return { startDate: row.startDate as string, annualRatePercent: round(row.annualRatePercent as number) };
+  });
+
+  const advanceInterest = list(body.advanceInterest).map((r, i) => {
+    const row = r as Partial<YearlyLegalInterestRow>;
+    if (!isIso(row.startDate)) fail(`Avans faizi ${i + 1}. satır: başlangıç tarihi doğru girilmelidir.`);
+    if (!isPositive(row.annualRatePercent) || (row.annualRatePercent as number) > 1000) fail(`Avans faizi ${i + 1}. satır: oran sıfırdan büyük olmalıdır.`);
     return { startDate: row.startDate as string, annualRatePercent: round(row.annualRatePercent as number) };
   });
 
@@ -153,6 +173,7 @@ export function normalizeYearlyData(raw: unknown): YearlyData {
   };
   dup(netMinWage.map((r) => r.startDate), "Asgari ücret");
   dup(legalInterest.map((r) => r.startDate), "Yasal faiz");
+  dup(advanceInterest.map((r) => r.startDate), "Avans faizi");
   dup(zmtsLimits.map((r) => r.from), "ZMTS limiti");
   dup(dkIndexes.map((r) => r.month), "Endeks");
   dup(civilServant.map((r) => `${r.series}-${r.month}`), "Memur maaşı");
@@ -162,6 +183,7 @@ export function normalizeYearlyData(raw: unknown): YearlyData {
   return {
     netMinWage: netMinWage.sort(by((r) => r.startDate)),
     legalInterest: legalInterest.sort(by((r) => r.startDate)),
+    advanceInterest: advanceInterest.sort(by((r) => r.startDate)),
     zmtsLimits: zmtsLimits.sort(by((r) => r.from)),
     dkIndexes: dkIndexes.sort(by((r) => r.month)),
     civilServant: civilServant.sort(by((r) => `${r.month}-${r.series}`)),
@@ -179,6 +201,9 @@ export function applyToTables(data: YearlyData): void {
   wages.sort((a, b) => a.startDate.localeCompare(b.startDate));
   NET_MIN_WAGE_PERIODS.splice(0, NET_MIN_WAGE_PERIODS.length, ...wages);
 
+  // Brüt asgari ücret (bakıcı gideri): panelin "Brüt-net" yıllarındaki brüt asgari ücret
+  applyGrossMinWageYears(data.grossToNet);
+
   // Aynı asgari ücret Denkleştirici tablosuna da işlenir
   const dkWages = BASE_DK_MIN_WAGE.filter((b) => !overlaps(b[0], b[1])).map((r) => [...r] as MinWageRow);
   dkWages.push(...data.netMinWage.map((r) => [r.startDate, r.endDate, r.netAmount] as MinWageRow));
@@ -195,6 +220,17 @@ export function applyToTables(data: YearlyData): void {
     p.endDate = next ? dayBefore(next.startDate) : null;
   });
   LEGAL_INTEREST_RATE_PERIODS.splice(0, LEGAL_INTEREST_RATE_PERIODS.length, ...rates);
+
+  // Avans (ticari) faizi: yasal faizle aynı düzen.
+  const advStarts = new Map<string, LegalInterestRatePeriod>();
+  for (const b of BASE_ADVANCE_INTEREST) advStarts.set(b.startDate, { ...b });
+  for (const r of data.advanceInterest ?? []) advStarts.set(r.startDate, { startDate: r.startDate, endDate: null, annualRatePercent: r.annualRatePercent });
+  const advRates = [...advStarts.values()].sort((a, b) => a.startDate.localeCompare(b.startDate));
+  advRates.forEach((p, i) => {
+    const next = advRates[i + 1];
+    p.endDate = next ? dayBefore(next.startDate) : null;
+  });
+  ADVANCE_INTEREST_RATE_PERIODS.splice(0, ADVANCE_INTEREST_RATE_PERIODS.length, ...advRates);
 
   // Denkleştirici endeksleri: girilen değer o ayın TÜFE / Yİ-ÜFE'sinin yerine geçer
   const months = new Map<string, MonthlyRow>(BASE_DK_MONTHLY.map((r) => [r[0], [...r] as MonthlyRow]));
@@ -253,6 +289,7 @@ export function getBuiltInTables() {
   return {
     netMinWage: BASE_MIN_WAGE.map((p) => ({ ...p })),
     legalInterest: BASE_LEGAL_INTEREST.map((p) => ({ ...p })),
+    advanceInterest: BASE_ADVANCE_INTEREST.map((p) => ({ ...p })),
     dkLastIndex: lastIndex ? { month: lastIndex[0], cpi: lastIndex[4], ppi: lastIndex[5] } : null,
     dkLastCivil: { A: lastCivil("A"), B: lastCivil("B") },
   };

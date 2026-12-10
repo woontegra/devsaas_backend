@@ -1,4 +1,5 @@
-import { NET_MIN_WAGE_PERIODS, getNetMinWageForDate } from "../../data/netMinWage.js";
+import { NET_MIN_WAGE_PERIODS } from "../../data/netMinWage.js";
+import { getGrossMinWageForDate } from "../../data/grossMinWage.js";
 import type { CaregiverExpenseRow, TrafficInjuryDraft } from "../types.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "./dayCount360.js";
@@ -10,7 +11,7 @@ import type { CaregiverPeriodRow, CaregiverResult } from "./types.js";
 /**
  * Bakıcı gideri.
  * - Süre kaza tarihinden başlar: gün, ay (1 ay = 30 gün) veya ömür boyu (muhtemel ömür sonu).
- * - Ücret aylıktır: net asgari ücret (dönem dönem) veya kullanıcının yazdığı sabit tutar.
+ * - Ücret aylıktır: brüt asgari ücret (dönem dönem) veya kullanıcının yazdığı sabit tutar.
  * - Hesap tarihine kadar: asgari ücret dönemlerine bölünür, her parça kendi ücretiyle.
  * - Hesap tarihinden sonra: maluliyetteki gibi artış (KN) ve iskonto.
  */
@@ -89,9 +90,9 @@ export function calculateCaregiver(
     if (wageMode === "custom") return customMonthlyWage ?? 0;
     const ov = overrideFor(date);
     if (ov != null) return ov;
-    const w = getNetMinWageForDate(date);
+    const w = getGrossMinWageForDate(date);
     if (w == null) {
-      warnings.push(`Bakıcı gideri: ${date} için net asgari ücret bulunamadı.`);
+      warnings.push(`Bakıcı gideri: ${date} için brüt asgari ücret bulunamadı.`);
       return 0;
     }
     return w;

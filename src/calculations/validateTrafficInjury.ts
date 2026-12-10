@@ -10,7 +10,9 @@ import type {
   TrafficInjuryDraft,
   ValidationIssue,
 } from "./types.js";
-import { CALCULATION_SCHEMA_VERSION } from "./types.js";
+import { CALCULATION_SCHEMA_VERSION, isWorkCalculationType } from "./types.js";
+import { resolvePsdRule, resolveSocialAidRule, type PsdParty, type PsdRuleResult, type PsdSettings } from "./psdRule.js";
+import { validateSgkRecourseBlock } from "./sgkRecourse.js";
 import { isGarameEnabled } from "./trafficInjury/insuranceGarame.js";
 import { deriveTemporaryPeriodDayCount } from "./trafficInjury/temporaryPeriodDayCount.js";
 import {
@@ -179,6 +181,49 @@ function isPsdEmpty(doc: CapitalValueDocument): boolean {
     doc.recourseIndicated !== true &&
     isBlankString(doc.personLabel)
   );
+}
+
+/** Kusur oranı uygulanacak (SGK'nın kusur uygulamadığı) belgelerin toplamı. */
+export function docsNeedingFault(docs: CapitalValueDocument[] | undefined): number {
+  return (docs ?? []).reduce(
+    (s, d) => s + (!d.faultApplied && typeof d.amount === "number" && d.amount > 0 ? d.amount : 0),
+    0
+  );
+}
+
+/**
+ * İş kazası seçimleri: işveren/üçüncü kişi ve müteselsil sorumluluk seçilmeden hesap yapılmaz.
+ * PSD ve sosyal yardım ödeneği ayrı ayrı sorulur.
+ */
+export function validatePsdSettings(
+  errors: ValidationIssue[],
+  params: {
+    calculationType: string;
+    psdTotal: number;
+    aidTotal?: number;
+    parties: PsdParty[];
+    externalFaultRate: number;
+    settings?: PsdSettings;
+  }
+): void {
+  if (!isWorkCalculationType(params.calculationType)) return;
+  const p = { work: true, parties: params.parties, externalFaultRate: params.externalFaultRate, settings: params.settings };
+  const check = (rule: PsdRuleResult, subject: string, rolesField: string, jointField: string) => {
+    if (rule.missingRoleNames.length > 0) {
+      pushError(errors, rolesField, "REQUIRED", `${subject} için ${rule.missingRoleNames.join(", ")} işveren mi üçüncü kişi mi, seçin.`);
+    }
+    if (rule.missingJoint) {
+      pushError(
+        errors,
+        jointField,
+        "REQUIRED",
+        `${subject} için işveren ile üçüncü kişinin birlikte (müteselsil) mi, yalnız kendi kusurundan mı sorumlu olduğunu seçin.`
+      );
+    }
+  };
+  if (params.psdTotal > 0) check(resolvePsdRule(p), "Peşin sermaye değeri", "psdSettings.roles", "psdSettings.jointLiability");
+  if ((params.aidTotal ?? 0) > 0)
+    check(resolveSocialAidRule(p), "Sosyal yardım ödeneği", "psdSettings.aidRoles", "psdSettings.aidJointLiability");
 }
 
 export function validateCapitalValueDocuments(
@@ -485,7 +530,30 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
   validatePassivePhaseAge(errors, draft.passivePhaseAge);
   validateProcessedPeriodDates(errors, draft);
   validateCapitalValueDocuments(errors, draft.capitalValueDocuments ?? []);
+  {
+    const types = new Map((draft.parties?.defendants ?? []).map((d) => [d.id, String(d.type)]));
+    validatePsdSettings(errors, {
+      calculationType: draft.calculationType,
+      psdTotal: docsNeedingFault(draft.capitalValueDocuments),
+      aidTotal: docsNeedingFault(draft.sosyalYardimOdenekleri),
+      parties: (draft.liability?.parties ?? []).map((p) => ({ id: p.id, name: p.name, type: types.get(p.id) ?? "", faultRate: p.faultRatio })),
+      externalFaultRate: draft.liability?.externalFaultRatio ?? 0,
+      settings: draft.psdSettings,
+    });
+  }
   validateCapitalValueDocuments(errors, draft.sosyalYardimOdenekleri, "sosyalYardimOdenekleri");
+  if (draft.calculationType === "SGK_RECOURSE_INJURY") {
+    const types = new Map((draft.parties?.defendants ?? []).map((d) => [d.id, String(d.type)]));
+    validateSgkRecourseBlock(
+      draft.sgkRecourse,
+      {
+        death: false,
+        parties: (draft.liability?.parties ?? []).map((p) => ({ id: p.id, name: p.name, type: types.get(p.id) ?? "", faultRate: p.faultRatio })),
+        externalFaultRate: draft.liability?.externalFaultRatio ?? 0,
+      },
+      (field, code, message) => pushError(errors, field, code, message)
+    );
+  }
   validateInsurancePayments(errors, warnings, draft.zmtsPayments ?? [], "zmtsPayments", ZMTS_DEFENDANT_TYPE, defendants);
   validateInsurancePayments(errors, warnings, draft.cascoPayments ?? [], "cascoPayments", CASCO_DEFENDANT_TYPE, defendants);
   validateInsurancePayments(errors, warnings, draft.workInsurerPayments ?? [], "workInsurerPayments", "WORK_ACCIDENT_INSURER", defendants);
@@ -529,9 +597,12 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
     ],
     [
       "lifeExpectancy",
-      ["passivePhaseAge", "capitalValueDocuments", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments", "workInsurerPayments"],
+      ["passivePhaseAge", "capitalValueDocuments", "psdSettings", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments", "workInsurerPayments"],
       () => lifeExpComplete,
     ],
+    ...(draft.calculationType === "SGK_RECOURSE_INJURY"
+      ? ([["sgkRecourse", ["sgkRecourse"], () => true]] as typeof checks)
+      : []),
   ];
 
   for (const [section, prefixes, hasData] of checks) {

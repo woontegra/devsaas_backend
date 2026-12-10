@@ -1,4 +1,11 @@
 import type { DeathExpenseBlock, ExpenseItem, TrafficDeathDraft } from "../types.js";
+import {
+  defaultFuneralAidMode,
+  funeralAidDeduction,
+  resolveFuneralAidRule,
+  type FuneralAidInfo,
+  type PsdParty,
+} from "../psdRule.js";
 import { applyFault } from "../trafficInjury/applyFault.js";
 import { roundMoney } from "../trafficInjury/money.js";
 import type { TrafficDeathExpenseTotals } from "./types.js";
@@ -46,7 +53,7 @@ function positiveAmount(value: unknown): number {
 
 function sumOtherExpenses(rows: ExpenseItem[] | undefined): number {
   return roundMoney(
-    (rows ?? []).reduce((sum, row) => sum + positiveAmount(row.amount), 0)
+    (rows ?? []).filter((row) => row.paidBy !== "SGK").reduce((sum, row) => sum + positiveAmount(row.amount), 0)
   );
 }
 
@@ -57,18 +64,48 @@ function afterFault(amount: number, deceasedFaultRate: number): number {
 /** Brüt giderleri kusur sonrası hesaba dahil tutarlara çevirir. */
 export function sumDeathExpenses(
   draft: TrafficDeathDraft,
-  deceasedFaultRate: number
+  deceasedFaultRate: number,
+  funeralAidParams?: { work: boolean; parties: PsdParty[] }
 ): TrafficDeathExpenseTotals {
   const block = migrateDeathExpenseTransport(draft.deathExpenses);
-  const grossPreDeathTreatment = roundMoney(positiveAmount(block.preDeathTreatment));
+  // SGK'nın karşıladığı tedavi/diğer giderler zarar olarak hesaba girmez.
+  const sgkCoveredExpenses = [
+    ...(block.preDeathTreatmentPaidBy === "SGK" && positiveAmount(block.preDeathTreatment) > 0
+      ? [{ name: block.preDeathTreatmentName?.trim() || "Ölüm öncesi tedavi gideri", amount: roundMoney(positiveAmount(block.preDeathTreatment)) }]
+      : []),
+    ...(block.otherExpenses ?? [])
+      .filter((r) => r.paidBy === "SGK" && positiveAmount(r.amount) > 0)
+      .map((r) => ({ name: r.name?.trim() || "Gider", amount: roundMoney(positiveAmount(r.amount)) })),
+  ];
+  const grossPreDeathTreatment =
+    block.preDeathTreatmentPaidBy === "SGK" ? 0 : roundMoney(positiveAmount(block.preDeathTreatment));
   const grossFuneralCost = roundMoney(positiveAmount(block.funeralCost));
   const grossOtherExpenses = sumOtherExpenses(block.otherExpenses);
   const grossTotal = roundMoney(grossPreDeathTreatment + grossFuneralCost + grossOtherExpenses);
 
   const preDeathTreatment = afterFault(grossPreDeathTreatment, deceasedFaultRate);
-  const funeralCost = afterFault(grossFuneralCost, deceasedFaultRate);
+  const funeralCostAfterFault = afterFault(grossFuneralCost, deceasedFaultRate);
   const otherExpenses = afterFault(grossOtherExpenses, deceasedFaultRate);
   const transportCost = 0;
+
+  // SGK cenaze ödeneği: seçime göre hesaplanan kısmı kusur sonrası cenaze giderinden düşülür (0'ın altına inmez).
+  const aid = block.funeralAid;
+  const funeralAidAmount = roundMoney(positiveAmount(aid?.amount));
+  let funeralAidInfo: FuneralAidInfo | undefined;
+  let funeralAidRule;
+  let funeralAidApplied = 0;
+  if (funeralAidAmount > 0) {
+    const work = funeralAidParams?.work ?? false;
+    funeralAidInfo = {
+      amount: funeralAidAmount,
+      mode: aid?.mode ?? defaultFuneralAidMode(work),
+      manualRate: aid?.manualRate,
+      faultApplied: aid?.faultApplied === true,
+    };
+    funeralAidRule = resolveFuneralAidRule(funeralAidParams?.parties ?? [], funeralAidInfo.mode);
+    funeralAidApplied = Math.min(funeralAidDeduction(funeralAidInfo, funeralAidRule), funeralCostAfterFault);
+  }
+  const funeralCost = roundMoney(funeralCostAfterFault - funeralAidApplied);
   const total = roundMoney(preDeathTreatment + funeralCost + otherExpenses);
 
   return {
@@ -81,5 +118,15 @@ export function sumDeathExpenses(
     grossFuneralCost,
     grossOtherExpenses,
     grossTotal,
+    ...(sgkCoveredExpenses.length > 0 ? { sgkCoveredExpenses } : {}),
+    ...(funeralAidInfo
+      ? {
+          funeralCostAfterFault,
+          funeralAidAmount,
+          funeralAidDeduction: roundMoney(funeralAidApplied),
+          funeralAidInfo,
+          funeralAidRule,
+        }
+      : {}),
   };
 }

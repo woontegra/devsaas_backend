@@ -33,7 +33,17 @@ import {
   trafficDeathFaultSum,
 } from "./trafficDeathFaultRates.js";
 import { getNetMinWageForDate } from "../data/netMinWage.js";
-import { validateCapitalValueDocuments, validateInsurancePayments } from "./validateTrafficInjury.js";
+import { validateSgkRecourseBlock } from "./sgkRecourse.js";
+import { docsNeedingFault, validateCapitalValueDocuments, validateInsurancePayments, validatePsdSettings } from "./validateTrafficInjury.js";
+
+const RESPONSIBLE_NAME: Record<string, string> = {
+  INDIVIDUAL_DRIVER: "Gerçek kişi şoför",
+  INDIVIDUAL_VEHICLE_OWNER: "Gerçek kişi araç sahibi",
+  CORPORATE_VEHICLE_OWNER: "Tüzel kişi araç sahibi",
+  EMPLOYER: "İşveren",
+  SUBCONTRACTOR: "Alt işveren / taşeron",
+  EMPLOYER_REPRESENTATIVE: "İşveren yetkilisi / diğer",
+};
 
 function zmtsRowHasContent(row: NonNullable<TrafficDeathDraft["zmtsPayments"]>[number]): boolean {
   return (
@@ -371,10 +381,38 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
       }
     }
     validateNonNegativeAmounts(errors, deathExp.otherExpenses ?? [], "deathExpenses.otherExpenses");
+    const aid = deathExp.funeralAid;
+    if (typeof aid?.amount === "number" && aid.amount < 0) {
+      pushError(errors, "deathExpenses.funeralAid.amount", "NEGATIVE_AMOUNT", "Cenaze ödeneği negatif olamaz.");
+    }
+    if ((aid?.amount ?? 0) > 0 && aid?.mode === "MANUAL" && !aid.faultApplied) {
+      const r = aid.manualRate;
+      if (typeof r !== "number" || !Number.isFinite(r) || r < 0 || r > 100) {
+        pushError(errors, "deathExpenses.funeralAid.manualRate", "INVALID", "Cenaze ödeneği için 0 ile 100 arasında bir oran girin.");
+      }
+    }
   }
   validateNonNegativeAmounts(errors, draft.priorPayments ?? [], "priorPayments");
   validateCapitalValueDocuments(errors, draft.sosyalYardimOdenekleri, "sosyalYardimOdenekleri");
   validateCapitalValueDocuments(errors, draft.capitalValueDocuments);
+  if (draft.calculationType === "SGK_RECOURSE_DEATH") {
+    validateSgkRecourseBlock(
+      draft.sgkRecourse,
+      {
+        death: true,
+        parties: (draft.responsibleParties ?? []).map((p) => ({ id: p.id, name: RESPONSIBLE_NAME[p.type] ?? p.type, type: p.type, faultRate: p.faultRatio })),
+        externalFaultRate: draft.externalFaultRate ?? 0,
+      },
+      (field, code, message) => pushError(errors, field, code, message)
+    );
+  }
+  validatePsdSettings(errors, {
+    calculationType: draft.calculationType,
+    psdTotal: docsNeedingFault(draft.capitalValueDocuments),
+    parties: (draft.responsibleParties ?? []).map((p) => ({ id: p.id, name: RESPONSIBLE_NAME[p.type] ?? p.type, type: p.type, faultRate: p.faultRatio })),
+    externalFaultRate: draft.externalFaultRate ?? 0,
+    settings: draft.psdSettings,
+  });
   (draft.capitalValueDocuments ?? []).forEach((d, i) => {
     if ((d.amount ?? 0) > 0 && !d.beneficiaryId?.trim() && (draft.beneficiaries ?? []).length > 0) {
       pushWarning(
@@ -458,9 +496,10 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
     ["deathExpenses", ["deathExpenses"], () => true],
     [
       "priorPayments",
-      ["priorPayments", "capitalValueDocuments", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments", "workInsurerPayments"],
+      ["priorPayments", "capitalValueDocuments", "psdSettings", "sosyalYardimOdenekleri", "zmtsPayments", "cascoPayments", "workInsurerPayments"],
       () => true,
     ],
+    ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["sgkRecourse", ["sgkRecourse"], () => true]] as typeof req) : []),
   ];
 
   for (const [section, prefixes, hasData] of req) {

@@ -79,6 +79,8 @@ export interface TrafficDeathClaimantLoss {
   updatedWorkPaymentAmount?: number;
   /** Bu hak sahibine bağlanan peşin sermaye değeri (brüt). */
   capitalValueAmount?: number;
+  /** Bu PSD'nin SGK'ca kusur uygulanmış (olduğu gibi düşülen) kısmı. */
+  capitalValueFaultApplied?: number;
   /** PSD'nin müteveffa kusuru düşüldükten sonra bu kişinin zararından mahsup edilen kısmı. */
   capitalValueDeduction?: number;
   /** PSD mahsubu sonrası kalan zarar (0'ın altına inmez). */
@@ -224,6 +226,15 @@ export interface TrafficDeathExpenseTotals {
   total: number;
   grossPreDeathTreatment?: number;
   grossFuneralCost?: number;
+  /** SGK karşıladığı için hesaba girmeyen tedavi/diğer giderler (brüt) */
+  sgkCoveredExpenses?: Array<{ name: string; amount: number }>;
+  /** Kusur sonrası, cenaze ödeneği düşülmeden önceki cenaze gideri */
+  funeralCostAfterFault?: number;
+  /** SGK cenaze ödeneği (brüt) ve cenaze giderinden düşülen kısmı */
+  funeralAidAmount?: number;
+  funeralAidDeduction?: number;
+  funeralAidInfo?: import("../psdRule.js").FuneralAidInfo;
+  funeralAidRule?: import("../psdRule.js").PsdRuleResult;
   grossOtherExpenses?: number;
   grossTotal?: number;
 }
@@ -271,11 +282,15 @@ export interface TrafficDeathCalculationResult {
   totalAfterClaimantInsurance?: number;
   marriageProbability?: import("./marriageProbability.js").MarriageProbabilityResolution;
   deathExpenses: TrafficDeathExpenseTotals;
+  /** SGK rücu: davalılardan istenebilecek kalemler ve faizi */
+  sgkRecourse?: import("../sgkRecourse.js").SgkRecourseResult;
   priorPaymentsTotal: number;
   priorPaymentsApplied: boolean;
   /** Yeni kart yolu. Eski kayıtlarda yoktur; yoksa priorPayments mahsubu geçerlidir. */
   psdTotal?: number;
   psdDeductibleAfterFault?: number;
+  /** PSD mahsup kuralı (rapor/ekran için) */
+  psdRule?: import("../psdRule.js").PsdRuleResult;
   /** Peşin sermaye sonrası destek zararı (giderler eklenmeden önce). */
   totalAfterCapitalValue?: number;
   insuranceDeductions?: {

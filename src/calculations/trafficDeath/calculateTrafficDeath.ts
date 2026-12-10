@@ -1,6 +1,8 @@
 import type { TrafficDeathDraft } from "../types.js";
 import { applyFault } from "../trafficInjury/applyFault.js";
-import { applyCapitalValueDeduction } from "../trafficInjury/applyCapitalValueDeduction.js";
+import { resolvePsdRule, sgkDeduction, type PsdRuleResult } from "../psdRule.js";
+import { calculateSgkRecourse } from "../sgkRecourse.js";
+import { isWorkCalculationType } from "../types.js";
 import { accrueClaimantLegalPayment } from "../trafficInjury/calculateInsuranceDeductions.js";
 import type { InsurancePaymentRecord } from "../types.js";
 import { LEGAL_INTEREST_RATE_PERIODS } from "../../data/legalInterestRates.js";
@@ -177,6 +179,16 @@ function applyClaimantInsurancePayments(
   });
 }
 
+/** PSD açıklamasında davalı türünün adı */
+const RESPONSIBLE_LABEL: Record<string, string> = {
+  INDIVIDUAL_DRIVER: "Gerçek kişi şoför",
+  INDIVIDUAL_VEHICLE_OWNER: "Gerçek kişi araç sahibi",
+  CORPORATE_VEHICLE_OWNER: "Tüzel kişi araç sahibi",
+  EMPLOYER: "İşveren",
+  SUBCONTRACTOR: "Alt işveren / taşeron",
+  EMPLOYER_REPRESENTATIVE: "İşveren yetkilisi / diğer",
+};
+
 /**
  * PSD / ZMTS / Kasko satırı varsa yaralanmadaki kademeli mahsup uygulanır
  * ve eski priorPayments tutarı ikinci kez düşülmez.
@@ -188,12 +200,15 @@ function resolveDeathPaymentCards(params: {
   totalAfterMarriageProbability: number;
   totalAfterClaimantInsurance: number;
   deceasedFaultRate: number;
+  psdRule: PsdRuleResult;
   deathExpenseTotal: number;
   legacyPrior: { total: number; applied: boolean };
   /** Hak sahibine bağlanmış ve kişi satırlarında zaten düşülmüş PSD */
   assignedPsd: { total: number; deductible: number };
   /** Hak sahibine bağlanmamış (eski kayıt) PSD: toplamdan düşülür */
   unassignedPsdTotal: number;
+  /** Bağlanmamış PSD'nin SGK'ca kusur uygulanmış kısmı */
+  unassignedPsdFaultApplied: number;
   warnings: string[];
 }): Pick<
   TrafficDeathCalculationResult,
@@ -203,6 +218,7 @@ function resolveDeathPaymentCards(params: {
   | "psdTotal"
   | "psdDeductibleAfterFault"
   | "totalAfterCapitalValue"
+  | "psdRule"
   | "insuranceDeductions"
 > {
   const psdTotal = roundMoney(params.assignedPsd.total + params.unassignedPsdTotal);
@@ -222,17 +238,18 @@ function resolveDeathPaymentCards(params: {
   }
 
   // Kişiye bağlı PSD satırlarda düşüldü; burada yalnızca bağlanmamış (eski kayıt) PSD düşülür.
-  const psd = applyCapitalValueDeduction(
-    params.totalAfterClaimantInsurance,
-    params.unassignedPsdTotal,
-    params.deceasedFaultRate
-  );
+  const unassignedDeduction = sgkDeduction(params.unassignedPsdTotal, params.unassignedPsdFaultApplied, params.psdRule);
+  const psd = {
+    psdDeductibleAfterFault: unassignedDeduction,
+    totalAfterPSD: Math.max(0, roundMoney(params.totalAfterClaimantInsurance - unassignedDeduction)),
+  };
   const finalCompensation = roundMoney(psd.totalAfterPSD + params.deathExpenseTotal);
   const gross = roundMoney(params.totalAfterMarriageProbability + params.deathExpenseTotal);
   const appliedMahsup = roundMoney(Math.max(0, gross - finalCompensation));
   return {
     psdTotal,
     psdDeductibleAfterFault: roundMoney(params.assignedPsd.deductible + psd.psdDeductibleAfterFault),
+    psdRule: psdTotal > 0 ? params.psdRule : undefined,
     totalAfterCapitalValue: psd.totalAfterPSD,
     priorPaymentsTotal: appliedMahsup,
     priorPaymentsApplied: appliedMahsup > 0,
@@ -450,7 +467,15 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
 
   const deceasedFaultRate = applyFault(0, draft.deceasedFaultRate ?? 0).injuredFaultRate;
 
-  const deathExpenses = sumDeathExpenses(draft, deceasedFaultRate);
+  const deathExpenses = sumDeathExpenses(draft, deceasedFaultRate, {
+    work: isWorkCalculationType(draft.calculationType),
+    parties: (draft.responsibleParties ?? []).map((p) => ({
+      id: p.id,
+      name: RESPONSIBLE_LABEL[p.type] ?? p.type,
+      type: p.type,
+      faultRate: p.faultRatio,
+    })),
+  });
   const prior = sumPriorPayments(draft);
 
   // Müteveffa asla claimant loss satırında olmamalı.
@@ -525,28 +550,44 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
   const psdByClaimant = new Map<string, number>();
   const visibleIds = new Set(rearedClaimants.map((c) => c.claimantId));
   let unassignedPsdTotal = 0;
+  let unassignedPsdFaultApplied = 0;
+  const psdAppliedByClaimant = new Map<string, number>();
   for (const doc of draft.capitalValueDocuments ?? []) {
     const amount = typeof doc.amount === "number" && doc.amount > 0 ? doc.amount : 0;
     if (amount <= 0) continue;
     const id = doc.beneficiaryId?.trim() ?? "";
     if (!id) {
       unassignedPsdTotal += amount;
+      if (doc.faultApplied) unassignedPsdFaultApplied += amount;
     } else if (visibleIds.has(id)) {
       psdByClaimant.set(id, (psdByClaimant.get(id) ?? 0) + amount);
+      if (doc.faultApplied) psdAppliedByClaimant.set(id, (psdAppliedByClaimant.get(id) ?? 0) + amount);
     } else if (!draft.beneficiaries.some((b) => b.id === id && b.claimantStatus === "OUT_OF_CASE")) {
       // Dava dışı kişinin belgesi yalnız garame hesabında kullanılır; garame yoksa uyarı gerekmez.
       warnings.push("Bir peşin sermaye değeri belgesi hesapta yer almayan bir kişiye bağlı; mahsup edilmedi.");
     }
   }
-  const psdMultiplier = 1 - deceasedFaultRate / 100;
+  const psdRule = resolvePsdRule({
+    work: isWorkCalculationType(draft.calculationType),
+    parties: (draft.responsibleParties ?? []).map((p) => ({
+      id: p.id,
+      name: RESPONSIBLE_LABEL[p.type] ?? p.type,
+      type: p.type,
+      faultRate: p.faultRatio,
+    })),
+    externalFaultRate: draft.externalFaultRate ?? 0,
+    settings: draft.psdSettings,
+  });
   const psdClaimants = rearedClaimants.map((c) => {
     const base = c.lossAfterEducationExpense ?? c.lossAfterMarriageProbability ?? 0;
     const gross = roundMoney(psdByClaimant.get(c.claimantId) ?? 0);
     if (gross <= 0) return c;
-    const deduction = roundMoney(gross * psdMultiplier);
+    const applied = roundMoney(psdAppliedByClaimant.get(c.claimantId) ?? 0);
+    const deduction = sgkDeduction(gross, applied, psdRule);
     return {
       ...c,
       capitalValueAmount: gross,
+      ...(applied > 0 ? { capitalValueFaultApplied: applied } : {}),
       capitalValueDeduction: deduction,
       lossAfterCapitalValue: roundMoney(Math.max(0, base - deduction)),
     };
@@ -583,12 +624,35 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     totalAfterMarriageProbability: totalAfterEducationExpense,
     totalAfterClaimantInsurance,
     deceasedFaultRate,
+    psdRule,
     deathExpenseTotal: deathExpenses.total,
     legacyPrior: prior,
     assignedPsd,
     unassignedPsdTotal: roundMoney(unassignedPsdTotal),
+    unassignedPsdFaultApplied: roundMoney(unassignedPsdFaultApplied),
     warnings,
   });
+
+  // SGK rücu: SGK'nın ödediklerinden davalıların payı ve faizi; üst sınır hak sahiplerinin kusur sonrası zararı.
+  const sgkRecourse =
+    draft.calculationType === "SGK_RECOURSE_DEATH"
+      ? calculateSgkRecourse(
+          draft.sgkRecourse,
+          {
+            death: true,
+            parties: (draft.responsibleParties ?? []).map((p) => ({
+              id: p.id,
+              name: RESPONSIBLE_LABEL[p.type] ?? p.type,
+              type: p.type,
+              faultRate: p.faultRatio,
+            })),
+            externalFaultRate: draft.externalFaultRate ?? 0,
+            calculationDate: draft.common.calculationDate,
+            ceilingAmount: totalAfterFault,
+          },
+          warnings
+        )
+      : undefined;
 
   return {
     calculationType: "TRAFFIC_DEATH",
@@ -628,6 +692,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     garameResponsibilityShares,
     educationExpenseDeduction: educationExpenseDeduction ?? undefined,
     ...paymentCards,
+    ...(sgkRecourse ? { sgkRecourse } : {}),
     warnings: [...warnings, ...support.warnings],
   };
 }

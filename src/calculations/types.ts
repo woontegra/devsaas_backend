@@ -1,3 +1,4 @@
+import type { PsdSettings } from "./psdRule.js";
 /**
  * Discriminated CalculationDraft — schemaVersion 2
  * Yalnızca veri girişi / doğrulama; aktüeryal hesap yok.
@@ -240,9 +241,13 @@ export interface CaregiverExpenseRow {
   wageOverrides?: Array<{ periodStart: string; amount: number }>;
 }
 
+export type ExpensePaidBy = "CLAIMANT" | "SGK";
+
 export interface ExpenseItem {
   id: string;
   name: string;
+  /** Hastane/tedavi gideri: kim ödedi? SGK karşıladıysa hesaba girmez (boşsa davacı). */
+  paidBy?: ExpensePaidBy;
   category?: string;
   date?: string;
   startDate?: string;
@@ -311,6 +316,17 @@ export interface DeathExpenseBlock {
   funeralCost?: number;
   transportCost?: number;
   otherExpenses: ExpenseItem[];
+  /** Ölüm öncesi tedavi giderini kim ödedi? SGK karşıladıysa hesaba girmez (boşsa davacı). */
+  preDeathTreatmentPaidBy?: ExpensePaidBy;
+  /** SGK cenaze ödeneği: cenaze giderinden düşülür */
+  funeralAid?: {
+    amount?: number;
+    paymentDate?: string;
+    faultApplied?: boolean;
+    /** Boşsa iş kazasında FULL, trafik kazasında NONE */
+    mode?: "NONE" | "FULL" | "HALF" | "MANUAL";
+    manualRate?: number;
+  };
 }
 
 export interface SgkIncomeRecord {
@@ -334,6 +350,51 @@ export interface SgkDeathIncomeRecord {
   documentNotes?: string;
 }
 
+/* ---------- SGK rücu: SGK'nın ödedikleri ve faizi ---------- */
+
+export type SgkRecourseCategoryKey = "psd" | "tempAid" | "treatment" | "funeralAid";
+
+export interface SgkRecourseItem {
+  id: string;
+  notes?: string;
+  /** PSD: gelirin onay tarihi · diğerleri: ödeme tarihi */
+  date?: string;
+  amount?: number;
+  /** SGK bu tutara kusur oranını uygulamış: olduğu gibi istenir */
+  faultApplied?: boolean;
+}
+
+export interface SgkInterestSettings {
+  /** Faiz başlangıcı: kalemin kendi tarihi (varsayılan) ya da dava tarihi */
+  start?: "OWN_DATE" | "LAWSUIT_DATE";
+  lawsuitDate?: string;
+  /** Faiz türü: yasal (varsayılan), avans (ticari), elle oran */
+  type?: "LEGAL" | "ADVANCE" | "MANUAL";
+  manualRate?: number;
+  /** Faiz bitiş tarihi (boşsa hesap tarihi) */
+  endDate?: string;
+}
+
+export interface SgkRecourseCategory {
+  items?: SgkRecourseItem[];
+  /** Davalı kimliği → işveren / üçüncü kişi */
+  roles?: Record<string, "EMPLOYER" | "THIRD_PARTY">;
+  /** İşveren ile üçüncü kişi birlikte (müteselsil) mi sorumlu */
+  jointLiability?: boolean | null;
+  /** Ödenek / tedavi / cenaze: tutar × kusur (varsayılan) ya da üçüncü kişide yarısı */
+  mode?: "FULL" | "HALF";
+  interest?: SgkInterestSettings;
+  /** Tedavi gideri: kaza iş kazası değil (normal trafik kazası) — SGK kural olarak geri isteyemez */
+  notWorkAccident?: boolean;
+}
+
+export interface SgkRecourseBlock {
+  psd?: SgkRecourseCategory;
+  tempAid?: SgkRecourseCategory;
+  treatment?: SgkRecourseCategory;
+  funeralAid?: SgkRecourseCategory;
+}
+
 export interface CapitalValueDocument {
   id: string;
   personLabel?: string;
@@ -342,6 +403,8 @@ export interface CapitalValueDocument {
   documentDate?: string;
   documentNumber?: string;
   recourseIndicated?: boolean;
+  /** SGK bu tutara kusur oranını zaten uygulamış: olduğu gibi düşülür */
+  faultApplied?: boolean;
   notes?: string;
 }
 
@@ -426,6 +489,10 @@ interface DraftBase {
 }
 
 export interface TrafficInjuryDraft extends DraftBase {
+  /** PSD mahsup seçimleri (trafik: tamamı/yarısı/düşülmesin · iş kazası: işveren/üçüncü kişi, müteselsil) */
+  psdSettings?: PsdSettings;
+  /** SGK rücu: SGK'nın ödedikleri ve faizi */
+  sgkRecourse?: SgkRecourseBlock;
   /** İş kazası yaralanma da aynı yapıyı ve aynı hesap motorunu kullanır. */
   calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY";
   parties: TrafficInjuryParties;
@@ -524,6 +591,10 @@ export interface EducationExpenseDeductionState {
 }
 
 export interface TrafficDeathDraft extends DraftBase {
+  /** PSD mahsup seçimleri (yaralanma ile aynı) */
+  psdSettings?: PsdSettings;
+  /** SGK rücu: SGK'nın ödedikleri ve faizi */
+  sgkRecourse?: SgkRecourseBlock;
   /** İş kazası ölüm de aynı yapıyı ve aynı hesap motorunu kullanır. */
   calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH";
   employmentStatus: DeceasedEmploymentStatus;
