@@ -21,6 +21,8 @@ const NAMED_SAVE_TYPES = new Set([
   "WORK_INJURY",
   "SGK_RECOURSE_INJURY",
   "SGK_RECOURSE_DEATH",
+  "GUARANTEE_FUND_INJURY",
+  "GUARANTEE_FUND_DEATH",
 ]);
 
 export class SavedCalculationError extends Error {
@@ -83,10 +85,10 @@ export function extractTrafficDeathMetadata(draft: TrafficDeathDraft, displayNam
 /** Kullanıcı dosya adı ile kalıcı kayıt meta (TRAFFIC + WORK). */
 export function extractNamedFileMetadata(draft: CalculationDraft, displayName: string) {
   const trimmed = displayName.trim();
-  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH" || draft.calculationType === "SGK_RECOURSE_DEATH") {
+  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH" || draft.calculationType === "SGK_RECOURSE_DEATH" || draft.calculationType === "GUARANTEE_FUND_DEATH") {
     return extractTrafficDeathMetadata(draft as TrafficDeathDraft, trimmed);
   }
-  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY" || draft.calculationType === "SGK_RECOURSE_INJURY") {
+  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY" || draft.calculationType === "SGK_RECOURSE_INJURY" || draft.calculationType === "GUARANTEE_FUND_INJURY") {
     const injury = draft as TrafficInjuryDraft;
     return {
       title: trimmed,
@@ -121,12 +123,12 @@ export function extractSubjectNameFromSnapshot(
 ): string | null {
   if (!snapshot || typeof snapshot !== "object") return null;
   const data = snapshot as Record<string, unknown>;
-  if (calculationType === "TRAFFIC_DEATH" || calculationType === "WORK_DEATH" || calculationType === "SGK_RECOURSE_DEATH") {
+  if (calculationType === "TRAFFIC_DEATH" || calculationType === "WORK_DEATH" || calculationType === "SGK_RECOURSE_DEATH" || calculationType === "GUARANTEE_FUND_DEATH") {
     const deceased = data.deceased as { fullName?: string } | undefined;
     const name = deceased?.fullName?.trim();
     return name || null;
   }
-  if (calculationType === "TRAFFIC_INJURY" || calculationType === "WORK_INJURY" || calculationType === "SGK_RECOURSE_INJURY") {
+  if (calculationType === "TRAFFIC_INJURY" || calculationType === "WORK_INJURY" || calculationType === "SGK_RECOURSE_INJURY" || calculationType === "GUARANTEE_FUND_INJURY") {
     const parties = data.parties as
       | { plaintiff?: { firstName?: string; lastName?: string } }
       | undefined;
@@ -217,10 +219,10 @@ function resolveNamedResultSnapshot(
   draft: CalculationDraft,
   clientResult: unknown | null | undefined
 ): unknown | null {
-  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH" || draft.calculationType === "SGK_RECOURSE_DEATH") {
+  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH" || draft.calculationType === "SGK_RECOURSE_DEATH" || draft.calculationType === "GUARANTEE_FUND_DEATH") {
     return resolveTrafficDeathResultSnapshot(draft as TrafficDeathDraft, clientResult);
   }
-  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY" || draft.calculationType === "SGK_RECOURSE_INJURY") {
+  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY" || draft.calculationType === "SGK_RECOURSE_INJURY" || draft.calculationType === "GUARANTEE_FUND_INJURY") {
     return resolveTrafficInjuryResultSnapshot(draft as TrafficInjuryDraft, clientResult);
   }
   return null;

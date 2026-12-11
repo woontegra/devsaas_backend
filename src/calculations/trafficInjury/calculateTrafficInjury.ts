@@ -24,7 +24,9 @@ function sumPsd(documents: TrafficInjuryDraft["capitalValueDocuments"]): number 
   );
 }
 
-export function calculateTrafficInjury(draft: TrafficInjuryDraft): TrafficInjuryCalculationResult {
+export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjuryCalculationResult {
+  // Güvence Hesabı dosyalarında kasko şirketi yoktur; eski kayıtlarda kalmış kasko ödemesi hesaba girmez.
+  const draft: TrafficInjuryDraft = input.calculationType === "GUARANTEE_FUND_INJURY" ? { ...input, cascoPayments: [] } : input;
   assertDisabilityStartDateForCalculation(draft);
   const warnings: string[] = [];
 

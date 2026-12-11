@@ -163,7 +163,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     }
   }
 
-  push({ kind: "heading", text: "9. SİGORTA VE KASKO MAHSUP HESABI" });
+  push({ kind: "heading", text: model.insuranceHeading ?? "9. SİGORTA VE KASKO MAHSUP HESABI" });
   if (model.insuranceEmpty) push({ kind: "paragraph", text: model.insuranceEmpty });
   for (const payment of model.insurance) {
     const paymentBlocks: ReportBlock[] = [

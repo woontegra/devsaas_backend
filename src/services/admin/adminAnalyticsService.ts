@@ -19,6 +19,8 @@ const CALC_TYPES = [
   "WORK_DEATH",
   "SGK_RECOURSE_INJURY",
   "SGK_RECOURSE_DEATH",
+  "GUARANTEE_FUND_INJURY",
+  "GUARANTEE_FUND_DEATH",
 ] as const;
 
 export type DateRangeInput = {
@@ -357,7 +359,7 @@ export async function getCalculationAnalytics(range: DateRangeInput) {
     })
     .sort((a, b) => b.runs - a.runs || b.reports - a.reports);
 
-  const byType = [...CALC_TYPES, "DENKLESTIRICI"].map((type) => {
+  const byType = [...CALC_TYPES, "DENKLESTIRICI", "GUARANTEE_FUND_RECOURSE"].map((type) => {
     const rows = calcs.filter((c) => c.calculationType === type);
     const typeRuns = runs.filter((r) => r.calculationType === type);
     const completed = rows.filter((c) => c.status === "COMPLETED").length;

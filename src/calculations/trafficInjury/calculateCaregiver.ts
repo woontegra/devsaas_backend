@@ -3,6 +3,7 @@ import { getGrossMinWageForDate } from "../../data/grossMinWage.js";
 import type { CaregiverExpenseRow, TrafficInjuryDraft } from "../types.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "./dayCount360.js";
+import { deriveTemporaryPeriodDayCount } from "./temporaryPeriodDayCount.js";
 import { addDaysIso, minIso, parseIsoDateParts, splitByMinWagePeriods } from "./dateUtils.js";
 import { discountRawForKn, increaseRateFor, knRawForPeriod } from "./knFormat.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
@@ -10,7 +11,7 @@ import type { CaregiverPeriodRow, CaregiverResult } from "./types.js";
 
 /**
  * Bakıcı gideri.
- * - Süre kaza tarihinden başlar: gün, ay (1 ay = 30 gün) veya ömür boyu (muhtemel ömür sonu).
+ * - Süre kaza tarihinden başlar: gün (takvim günü, hastane raporu gibi), ay (takvim ayı; küsurat 30 gün) veya ömür boyu.
  * - Ücret aylıktır: brüt asgari ücret (dönem dönem) veya kullanıcının yazdığı sabit tutar.
  * - Hesap tarihine kadar: asgari ücret dönemlerine bölünür, her parça kendi ücretiyle.
  * - Hesap tarihinden sonra: maluliyetteki gibi artış (KN) ve iskonto.
@@ -69,7 +70,8 @@ export function calculateCaregiver(
     const days = caregiverDurationDays(row);
     // Süre girilmemiş ve bitiş de yoksa bakıcı gideri seçimlik bırakılmıştır: hesaba girmez.
     if (!days && !row.endDate) return null;
-    computedEnd = days ? addActuarialDays360(startDate, days) : null;
+    // Gün: takvimden sayılır (hastane raporu gibi). Ay: takvim ayı (30/360 düzeni).
+    computedEnd = days ? (durationType === "DAY" ? addDaysIso(startDate, days - 1) : addActuarialDays360(startDate, days)) : null;
   }
   const endDate = row.endDate || computedEnd;
   if (!startDate || !endDate || startDate > endDate) {
@@ -100,6 +102,8 @@ export function calculateCaregiver(
 
   // Ay seçildiyse süre ay olarak hesaplanır: aylık ücret × ay (ay = gün / 30).
   const byMonth = durationType === "MONTH";
+  // Gün seçildiyse günler hastane raporundaki gibi takvimden sayılır.
+  const countDays = durationType === "DAY" ? deriveTemporaryPeriodDayCount : actuarialDays360Inclusive;
   const monthsOf = (days: number) => Math.round((days / 30) * 10000) / 10000;
   const amountFor = (monthly: number, daily: number, days: number) =>
     byMonth ? monthly * (days / 30) : daily * days;
@@ -109,7 +113,7 @@ export function calculateCaregiver(
   const processedEnd = minIso(endDate, calcDate);
   if (startDate <= processedEnd) {
     for (const seg of splitByMinWagePeriods({ startDate, endDate: processedEnd })) {
-      const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
+      const dayCount = countDays(seg.startDate, seg.endDate);
       if (dayCount <= 0) continue;
       const monthlyWage = monthlyFor(seg.startDate);
       const dailyWage = dailyFromMonthly(monthlyWage);
@@ -136,7 +140,7 @@ export function calculateCaregiver(
     const futureStart = addDaysIso(calcDate, 1);
     for (const seg of buildFuturePeriods(calcDate, endDate, null)) {
       if (seg.endDate < futureStart) continue;
-      const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
+      const dayCount = countDays(seg.startDate, seg.endDate);
       if (dayCount <= 0) continue;
       const kn = knRawForPeriod(seg.periodIndex, increaseRateFor(draft.calculationType));
       const discountFactor = discountRawForKn(kn);

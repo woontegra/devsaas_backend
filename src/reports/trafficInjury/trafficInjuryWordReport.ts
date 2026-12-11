@@ -45,6 +45,7 @@ function dataTable(
 function injuryTypeLabel(t: string): string {
   if (t === "WORK_INJURY") return "İş Kazası Yaralanma";
   if (t === "SGK_RECOURSE_INJURY") return "SGK Rücu Yaralanma";
+  if (t === "GUARANTEE_FUND_INJURY") return "Güvence Hesabı Yaralanma";
   return "Trafik Kazası Yaralanma";
 }
 
@@ -73,6 +74,8 @@ function defendantDisplayName(d: DefendantParty): string {
     d.organizationName?.trim() ||
     [d.firstName, d.lastName].filter(Boolean).join(" ").trim() ||
     "—";
+  // Güvence Hesabı zorunlu trafik sigortası yerine davalıdır; parantezde sigorta türü yazılmaz.
+  if (name.toLocaleLowerCase("tr-TR") === "güvence hesabı") return name;
   return `${name} (${typeLabel})`;
 }
 
@@ -553,11 +556,12 @@ function insuranceSection(
   };
 
   addPayments("ZMTS Kayıtları", zmts);
-  addPayments("Kasko Kayıtları", casco);
+  const guarantee = draft.calculationType === "GUARANTEE_FUND_INJURY";
+  if (!guarantee) addPayments("Kasko Kayıtları", casco);
   addPayments("İş Kazası Sigortası Kayıtları", work);
 
   blocks.push(...legalInterestDeductionBlock("ZMTS — Yasal Faiz Hesabı", result.insuranceDeductions.zmts));
-  blocks.push(...legalInterestDeductionBlock("Kasko — Yasal Faiz Hesabı", result.insuranceDeductions.casco));
+  if (!guarantee) blocks.push(...legalInterestDeductionBlock("Kasko — Yasal Faiz Hesabı", result.insuranceDeductions.casco));
   if (result.insuranceDeductions.work) {
     blocks.push(...legalInterestDeductionBlock("İş Kazası Sigortası — Yasal Faiz Hesabı", result.insuranceDeductions.work));
   }
@@ -743,14 +747,22 @@ export function buildTrafficInjuryReportBlocks(
             ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],
             ["PSD sonrası zarar", formatMoney(result.totalAfterPSD)],
             ["ZMTS faizli mahsup toplamı", formatMoney(result.insuranceDeductions.zmts.deductionTotal)],
-            ["Kasko faizli mahsup toplamı", formatMoney(result.insuranceDeductions.casco.deductionTotal)],
+            ...(draft.calculationType === "GUARANTEE_FUND_INJURY"
+              ? []
+              : ([["Kasko faizli mahsup toplamı", formatMoney(result.insuranceDeductions.casco.deductionTotal)]] as Array<[string, string]>)),
             ...((result.insuranceDeductions.work?.deductionTotal ?? 0) > 0
               ? ([["İş kazası sigortası faizli mahsup toplamı", formatMoney(result.insuranceDeductions.work?.deductionTotal ?? 0)]] as Array<[string, string]>)
               : []),
           ] as Array<[string, string]>)),
     ]),
 
-    heading(draft.calculationType !== "TRAFFIC_INJURY" ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame" : "11. ZMTS / Kasko / Garame"),
+    heading(
+      draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "GUARANTEE_FUND_INJURY"
+        ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame"
+        : draft.calculationType === "GUARANTEE_FUND_INJURY"
+          ? "11. Güvence Hesabı Ödemeleri / Garame"
+          : "11. ZMTS / Kasko / Garame"
+    ),
     ...insuranceSection(draft, result),
 
     ...(result.sgkRecourse
@@ -795,7 +807,7 @@ export function generateTrafficInjuryUdfReport(draft: TrafficInjuryDraft, result
 
 export function trafficInjuryReportFilename(draft: TrafficInjuryDraft, ext: "docx" | "pdf" | "udf" = "docx"): string {
   const base =
-    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : "trafik-yaralanma");
+    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : draft.calculationType === "GUARANTEE_FUND_INJURY" ? "guvence-hesabi-yaralanma" : "trafik-yaralanma");
   const safe = base.replace(/[^\w\u00C0-\u024F.-]+/gu, "-").replace(/-+/g, "-");
   const date = draft.common.calculationDate || new Date().toISOString().slice(0, 10);
   return `aktüerya-${safe}-${date}.${ext}`;

@@ -334,7 +334,9 @@ function accumulateClaimant(
  * kişilerin hesabı da bütün tablolarda "Dava dışı" olarak görünür (garamenin nasıl bulunduğu
  * görülebilsin diye). Garame gerekmiyorsa hesap yalnız davacılarla yeniden yapılır.
  */
-export function calculateTrafficDeath(draft: TrafficDeathDraft): TrafficDeathCalculationResult {
+export function calculateTrafficDeath(input: TrafficDeathDraft): TrafficDeathCalculationResult {
+  // Güvence Hesabı dosyalarında kasko şirketi yoktur; eski kayıtlarda kalmış kasko ödemesi hesaba girmez.
+  const draft: TrafficDeathDraft = input.calculationType === "GUARANTEE_FUND_DEATH" ? { ...input, cascoPayments: [] } : input;
   const withAll = calculateTrafficDeathPass(draft, true);
   const shares = withAll.garameResponsibilityShares;
   if (shares?.zmts || shares?.casco || shares?.work) return withAll;

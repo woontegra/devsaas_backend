@@ -168,6 +168,8 @@ export interface TrafficDeathReportModel {
   otherItems: Array<[string, string]> | null;
   /** Diğer kalem yoksa bölüm numarası atlanmaz. */
   conclusionTitle: string;
+  /** Sigorta mahsup bölümünün başlığı (Güvence Hesabı dosyasında kasko yazılmaz) */
+  insuranceHeading?: string;
   /** SGK rücu: SGK'nın ödedikleri ve faizi (yalnız SGK rücu ölüm dosyasında) */
   sgkRecourse?: import("../../calculations/sgkRecourse.js").SgkRecourseResult;
   sgkRecourseHeading?: string;
@@ -386,7 +388,14 @@ export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx"
     .replace(/_+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 60);
-  const prefix = draft.calculationType === "SGK_RECOURSE_DEATH" ? "SGK_Rucu" : draft.calculationType === "WORK_DEATH" ? "Is_Kazasi" : "Trafik_Kazasi";
+  const prefix =
+    draft.calculationType === "SGK_RECOURSE_DEATH"
+      ? "SGK_Rucu"
+      : draft.calculationType === "GUARANTEE_FUND_DEATH"
+        ? "Guvence_Hesabi"
+        : draft.calculationType === "WORK_DEATH"
+          ? "Is_Kazasi"
+          : "Trafik_Kazasi";
   return `${prefix}_Destekten_Yoksun_Kalma_Raporu_${safe || "hesap"}.${ext}`;
 }
 
@@ -413,6 +422,7 @@ export function buildTrafficDeathReportModel(
     ["Hesap Tarihi", calculationDate],
     ["Müteveffa", deceasedName],
     ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["Davacı", "Sosyal Güvenlik Kurumu (SGK)"]] as Array<[string, string]>) : []),
+    ...(draft.calculationType === "GUARANTEE_FUND_DEATH" ? ([["Davalı", "Güvence Hesabı"]] as Array<[string, string]>) : []),
   ];
   const fileName = draft.common.internalFileName?.trim();
   if (fileName) metaRows.push(["Dosya / Hesap Adı", fileName]);
@@ -797,11 +807,12 @@ export function buildTrafficDeathReportModel(
     formatMoney(row.lossAfterMarriageProbability),
   ]);
   const hasWorkPayments = (result.updatedWorkPaymentTotal ?? 0) > 0;
+  const noCasco = draft.calculationType === "GUARANTEE_FUND_DEATH";
   const lossInsuranceRows = result.claimantLosses.map((row) => [
     withStatus(row),
     formatMoney(row.capitalValueDeduction ?? 0),
     formatMoney(row.updatedZmtsPaymentAmount),
-    formatMoney(row.updatedCascoPaymentAmount),
+    ...(noCasco ? [] : [formatMoney(row.updatedCascoPaymentAmount)]),
     ...(hasWorkPayments ? [formatMoney(row.updatedWorkPaymentAmount ?? 0)] : []),
     row.lossAfterInsurancePayments == null ? "—" : formatMoney(row.lossAfterInsurancePayments),
   ]);
@@ -1014,7 +1025,13 @@ export function buildTrafficDeathReportModel(
     futureEmpty: result.futurePeriods.length === 0 ? "İşleyecek dönem satırı yok." : null,
     marriage: marriageReport,
     insurance,
-    insuranceEmpty: insurance.length === 0 ? "Hak sahibine bağlı ZMTS veya kasko ödemesi bulunmamaktadır." : null,
+    insuranceEmpty:
+      insurance.length === 0
+        ? noCasco
+          ? "Hak sahibine bağlı Güvence Hesabı ödemesi bulunmamaktadır."
+          : "Hak sahibine bağlı ZMTS veya kasko ödemesi bulunmamaktadır."
+        : null,
+    insuranceHeading: noCasco ? "9. GÜVENCE HESABI ÖDEMELERİ MAHSUP HESABI" : "9. SİGORTA VE KASKO MAHSUP HESABI",
     educationExpensePast,
     educationExpenseFuture,
     educationExpenseSummary,
@@ -1054,8 +1071,8 @@ export function buildTrafficDeathReportModel(
       columns: [
         "Hak Sahibi",
         "Peşin Sermaye Değeri (mahsup edilen)",
-        "Sigorta Şirketinden Ödenen",
-        "Kasko Şirketinden Ödenen",
+        noCasco ? "Güvence Hesabından Ödenen" : "Sigorta Şirketinden Ödenen",
+        ...(noCasco ? [] : ["Kasko Şirketinden Ödenen"]),
         ...(hasWorkPayments ? ["İş Kazası Sigortasından Ödenen"] : []),
         "Mahsup Sonrası Kalan Zarar",
       ],
@@ -1067,7 +1084,7 @@ export function buildTrafficDeathReportModel(
             Math.round(result.claimantLosses.reduce((s, r) => s + (r.capitalValueDeduction ?? 0), 0) * 100) / 100
           ),
           formatMoney(result.updatedZmtsPaymentTotal),
-          formatMoney(result.updatedCascoPaymentTotal),
+          ...(noCasco ? [] : [formatMoney(result.updatedCascoPaymentTotal)]),
           ...(hasWorkPayments ? [formatMoney(result.updatedWorkPaymentTotal ?? 0)] : []),
           formatMoney(result.totalAfterClaimantInsurance),
         ],
