@@ -1,4 +1,5 @@
-import { sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
+import { sgkClaimComparisonBlocks, sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
+import { guaranteeRecourseReportBlocks } from "../guaranteeRecourseReport.js";
 /**
  * TRAFFIC_DEATH rapor düzeni. Word ve PDF aynı blok sırasını, tablo bölünmelerini ve
  * sütun ağırlıklarını buradan alır; tasarım iki çıktıda ayrışmaz.
@@ -62,7 +63,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
   push(
     { kind: "heading", text: "4. HAK SAHİPLERİ VE DESTEK SÜRELERİ" },
     { kind: "subheading", text: "4.1 Hak Sahibi ve Yaşam Bilgileri" },
-    table(model.claimantLives, NO_RIGHT, [1.45, 0.85, 0.75, 0.95, 1.3, 1.3]),
+    table(model.claimantLives, NO_RIGHT, [1.35, 0.8, 0.75, 0.95, 1.2, 1.2, 1.2]),
     { kind: "subheading", text: "4.2 Destek Süreleri" },
     table(model.claimantSupport, NO_RIGHT, [1.6, 1, 1, 1.3])
   );
@@ -75,15 +76,25 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     { kind: "subheading", text: "B) Yüzdesel Pay Dağılımı" },
     table(model.sharePercentages, 1, [1.8, ...model.sharePercentages.columns.slice(1).map(() => 1)])
   );
+  push({ kind: "paragraph", text: model.shareMethodNote, note: true });
+  if (model.shareFractionNote) push({ kind: "paragraph", text: model.shareFractionNote, note: true });
 
   push({ kind: "heading", text: "6. İŞLEMİŞ DÖNEM HESABI" });
   if (model.processed) {
     push(
       { kind: "subheading", text: "6.1 İşlemiş Dönem Gelir Cetveli" },
-      table(model.processed.income, 1, [2.1, 0.6, 1.15, 1.1, 1.2]),
+      table(
+        model.processed.income,
+        1,
+        // AGİ sütunları eklendiyse (dönem + gün + bileşenler + 3 gelir sütunu) ağırlıklar sütun sayısına uyar.
+        model.processed.income.columns.length === 5
+          ? [2.1, 0.6, 1.15, 1.1, 1.2]
+          : [2.1, 0.6, ...model.processed.income.columns.slice(2).map(() => 1.05)]
+      ),
       { kind: "subheading", text: "6.2 İşlemiş Dönem Hak Sahibi Dağılımı" },
       table(model.processed.distribution, 2, [2.1, 1.9, 0.9, 1.25])
     );
+    if (model.shareFractionNote && model.processedShareNote) push({ kind: "paragraph", text: model.shareFractionNote, note: true });
   } else if (model.processedEmpty) {
     push({ kind: "paragraph", text: model.processedEmpty });
   }
@@ -96,6 +107,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
       { kind: "subheading", text: "7.2 İşleyecek Dönem Hak Sahibi Dağılımı" },
       table(model.future.distribution, 2, [2.1, 1.9, 0.9, 1.25])
     );
+    if (model.shareFractionNote && model.futureShareNote) push({ kind: "paragraph", text: model.shareFractionNote, note: true });
   } else if (model.futureEmpty) {
     push({ kind: "paragraph", text: model.futureEmpty });
   }
@@ -140,7 +152,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     }
     if (model.educationExpenseFuture) {
       push(
-        { kind: "caption", text: "İşleyecek Dönem (%10 artış / %10 iskonto)" },
+        { kind: "caption", text: `İşleyecek Dönem (%${model.increaseRatePercent} artış / %${model.increaseRatePercent} iskonto)` },
         table(
           model.educationExpenseFuture,
           1,
@@ -245,9 +257,18 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
       })
     );
   }
+  if (model.guaranteeRecourse) {
+    push(
+      ...guaranteeRecourseReportBlocks(model.guaranteeRecourse, {
+        headingText: model.guaranteeRecourseHeading ?? "GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ",
+        death: true,
+      })
+    );
+  }
 
   push(
     { kind: "heading", text: model.conclusionTitle },
+    ...sgkClaimComparisonBlocks(model.sgkRecourse),
     {
       kind: "group",
       blocks: [

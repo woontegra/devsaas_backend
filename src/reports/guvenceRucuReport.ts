@@ -4,6 +4,7 @@
  */
 import {
   GR_REASON_LABEL,
+  GR_KIND_LABEL,
   grExplainLines,
   type GrDraft,
   type GrResult,
@@ -52,13 +53,48 @@ export function buildGrReportBlocks(d: GrDraft, r: GrResult): ReportBlock[] {
     ],
   });
 
-  blocks.push({ kind: "heading", text: "3. Güvence Hesabının Ödedikleri ve Faiz" });
+  blocks.push({ kind: "heading", text: "3. Teminat Limiti Kontrolü" });
+  blocks.push({
+    kind: "paragraph",
+    text: `Güvence Hesabının ödemeleri kaza tarihindeki (${formatDateIso(d.eventDate ?? "")}) zorunlu mali sorumluluk sigortası kişi başı teminat limitleriyle sınırlıdır. Sakatlanma / ölüm ile sağlık / tedavi gideri limitleri birbirinden bağımsızdır; faiz limite dahil edilmemiştir.${r.teminat.some((t) => t.garame) ? " Aynı kazada birden fazla zarar gören bulunduğundan garame (Güvence Hesabı Yönetmeliği m.18) ayrıca değerlendirilmiştir." : ""} Limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır.`,
+  });
+  blocks.push(
+    table(
+      ["Ödeme türü", "Kişi başı limit", "Ödenen toplam", "Hesaptan çıkarılan", "Hesaba alınan"],
+      r.teminat.map((t) => [
+        GR_KIND_LABEL[t.kind],
+        t.limit == null ? "Bulunamadı" : `${formatMoney(t.limit)}${t.limitSource === "USER" ? " (elle)" : ""}`,
+        formatMoney(t.paidTotal),
+        formatMoney(t.excess),
+        formatMoney(t.countedTotal),
+      ]),
+      [1.9, 1.2, 1.2, 1.2, 1.2]
+    )
+  );
+  for (const t of r.teminat) {
+    const g = t.garame;
+    if (!g) continue;
+    blocks.push({ kind: "paragraph", text: `Garame — ${GR_KIND_LABEL[t.kind]}`, bold: true });
+    blocks.push({
+      kind: "paragraph",
+      text: `Kaza başı limit: ${formatMoney(g.accidentLimit)}${g.accidentLimitSource === "TABLE" ? " (otomobil grubu: kişi başı limit × 5)" : " (elle)"}; bu zarar görenin tazminatı: ${formatMoney(g.own)}; aynı kazadaki toplam tazminat: ${formatMoney(g.total)}`,
+      formula: true,
+    });
+    blocks.push(
+      g.share != null
+        ? { kind: "paragraph", text: `Garame payı: ${formatMoney(g.accidentLimit)} × ${formatMoney(g.own)} ÷ ${formatMoney(g.total)} = ${formatMoney(g.share)}`, formula: true }
+        : { kind: "paragraph", text: `Toplam tazminat (${formatMoney(g.total)}) kaza başı limiti (${formatMoney(g.accidentLimit)}) aşmadığından garame indirimi yapılmamıştır.`, formula: true }
+    );
+    if (t.cap != null) blocks.push({ kind: "paragraph", text: `Hesaba alınabilecek en yüksek tutar: ${formatMoney(t.cap)}`, formula: true });
+  }
+
+  blocks.push({ kind: "heading", text: "4. Güvence Hesabının Ödedikleri ve Faiz" });
   const interestText =
     r.interestType === "MANUAL" ? `${SGK_INTEREST_LABEL.MANUAL} (yıllık ${pct(r.manualRate ?? 0)})` : SGK_INTEREST_LABEL[r.interestType];
   const startText = r.interestFromLawsuit ? `takip / dava tarihinden (${formatDateIso(r.lawsuitDate ?? "")})` : "her ödemenin kendi tarihinden";
   blocks.push({ kind: "paragraph", text: `Faiz: ${interestText}; ${startText} ${formatDateIso(r.endDate)} tarihine kadar işletilmiştir.` });
   for (const p of r.payments) {
-    blocks.push({ kind: "paragraph", text: `${p.notes?.trim() || "Ödeme"} (ödeme tarihi ${formatDateIso(p.date ?? "")}): ${formatMoney(p.amount)}`, bold: true });
+    blocks.push({ kind: "paragraph", text: `${p.notes?.trim() || "Ödeme"} — ${GR_KIND_LABEL[p.kind]} (ödeme tarihi ${formatDateIso(p.date ?? "")}): ${formatMoney(p.amount)}`, bold: true });
     for (const l of grExplainLines(p, r, formatMoney)) blocks.push({ kind: "paragraph", text: l, formula: true });
     if (p.segments.length === 0) {
       blocks.push({ kind: "paragraph", text: "Faiz işlemedi." });
@@ -77,12 +113,12 @@ export function buildGrReportBlocks(d: GrDraft, r: GrResult): ReportBlock[] {
     }
   }
 
-  let n = 4;
+  let n = 5;
   if (r.limitationYears) {
     blocks.push({ kind: "heading", text: `${n++}. Zamanaşımı Kontrolü` });
     blocks.push({
       kind: "paragraph",
-      text: `Girilen süre ${r.limitationYears} yıl; başlangıç ${r.limitationFrom === "EVENT" ? "kaza tarihi" : "ödeme tarihi"}; takip / dava tarihi ${formatDateIso(r.suitDate ?? "")}. Değerlendirme mahkemeye aittir.`,
+      text: `Girilen süre ${r.limitationYears} yıl; başlangıç ${r.limitationFrom === "EVENT" ? "kaza tarihi" : "ödeme tarihi"}; takip / dava tarihi ${formatDateIso(r.suitDate ?? "")}.`,
     });
     blocks.push(
       table(

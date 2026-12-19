@@ -2,10 +2,11 @@ import type { TemporaryIncapacityPeriod, TrafficInjuryDraft } from "../types.js"
 import { deriveTemporaryPeriodDayCount } from "./temporaryPeriodDayCount.js";
 import {
   intersectRanges,
-  splitByMinWagePeriods,
   type DateRange,
 } from "./dateUtils.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
+import { incomeDetailOf } from "../incomeCore.js";
+import { minWageBoundaryDates, splitRangeByBoundaries } from "./dateUtils.js";
 import type { ResolvedIncome } from "./resolveIncome.js";
 import type { TrafficInjuryPeriodRow } from "./types.js";
 import type { ProcessedWindow } from "./buildProcessedPeriods.js";
@@ -44,11 +45,13 @@ export function calculateTemporaryIncapacity(
     const clipped = intersectRanges(tempRange, window);
     if (!clipped) continue;
 
-    for (const seg of splitByMinWagePeriods(clipped)) {
+    const cuts = [...minWageBoundaryDates(clipped.startDate, clipped.endDate), ...income.extraBoundaries(clipped.startDate, clipped.endDate)];
+    for (const seg of splitRangeByBoundaries(clipped, cuts)) {
       const dayCount = deriveTemporaryPeriodDayCount(seg.startDate, seg.endDate);
       if (dayCount <= 0) continue;
 
-      const monthlyNetIncome = income.getMonthlyNetForDate(seg.startDate);
+      const inc = income.breakdownForDate(seg.startDate);
+      const monthlyNetIncome = inc.monthly;
       const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
       const periodDamage = roundMoney(dailyNetIncome * dayCount);
 
@@ -61,6 +64,8 @@ export function calculateTemporaryIncapacity(
         disabilityRate: TEMP_DISABILITY_RATE,
         periodDamage,
         periodKind: "temporary_incapacity",
+        ...(inc.passive ? { phase: "PASSIVE" as const } : {}),
+        incomeDetail: incomeDetailOf(inc),
       });
     }
   }

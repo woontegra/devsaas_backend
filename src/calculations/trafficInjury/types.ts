@@ -1,3 +1,4 @@
+import type { IncomeDetail } from "../incomeCore.js";
 import type { Trh2010LifeEntry } from "../../data/trh2010.js";
 import type { DeathZmtsGarameRow, IncomeMode } from "../types.js";
 
@@ -21,8 +22,10 @@ export interface TrafficInjuryPeriodRow {
   disabilityRate: number;
   periodDamage: number;
   periodKind: TrafficInjuryPeriodKind;
-  /** İşleyecek dönem — yapısal aktif/pasif evre (formül şimdilik aynı) */
+  /** İşleyecek dönem — aktif/pasif evre (pasifte gelir net asgari ücrettir) */
   phase?: FuturePeriodPhase;
+  /** Gelirin bileşenleri: asgari ücret, katsayı, AGİ, pasif dönem */
+  incomeDetail?: IncomeDetail;
 }
 
 export interface CaregiverPeriodRow {
@@ -155,6 +158,8 @@ export interface TrafficInjuryCalculationResult {
   processedPeriods: TrafficInjuryPeriodRow[];
   temporaryIncapacityPeriods: TrafficInjuryPeriodRow[];
   futurePeriods: TrafficInjuryPeriodRow[];
+  /** Askerlik dönemi (hesap yapılmaz). Yoksa null; eski sonuçlarda yoktur. */
+  militaryPeriod?: { startDate: string; endDate: string } | null;
   temporaryIncapacityTotal: number;
   processedPermanentTotal: number;
   futurePermanentTotal: number;
@@ -198,6 +203,7 @@ export interface TrafficInjuryCalculationResult {
   socialAidRule?: import("../psdRule.js").PsdRuleResult;
   /** SGK rücu: davalılardan istenebilecek kalemler ve faizi */
   sgkRecourse?: import("../sgkRecourse.js").SgkRecourseResult;
+  guaranteeRecourse?: import("../guaranteeRecourse.js").GuaranteeRecourseResult;
   /** SGK'nın kusur uyguladığı (olduğu gibi düşülen) PSD / ödenek tutarı */
   psdFaultApplied?: number;
   socialAidFaultApplied?: number;

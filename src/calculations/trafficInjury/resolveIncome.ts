@@ -1,14 +1,28 @@
 import { getNetMinWageForDate } from "../../data/netMinWage.js";
 import type { TrafficInjuryDraft } from "../types.js";
 import { computeIncomeCoefficient } from "../validateAccidentIncome.js";
+import { createIncomeRules, netMinWageExAgi, resolveAgiFamily, type IncomeBreakdown } from "../incomeCore.js";
+import { AGI_LAST_DATE } from "../../data/agi.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
 import type { ResolvedIncomeInfo } from "./types.js";
 
 export interface ResolvedIncome extends ResolvedIncomeInfo {
   getMonthlyNetForDate(date: string): number;
+  /** Tarihteki gelirin bileşenleri (pasif dönem ve AGİ kuralları dahil). */
+  breakdownForDate(date: string, phase?: "ACTIVE" | "PASSIVE"): IncomeBreakdown;
+  /** Dönem bölme sınırları (pasif başlangıç, 01.05.2015 AGİ değişimi). */
+  extraBoundaries(start: string, end: string): string[];
+  /** Hesap tarihi sonrası pasif dönemlerde kullanılan aylık gelir. */
+  passiveMonthlyAtCalculation: number;
+  /** Hesap tarihi */
+  calcDate: string;
 }
 
-export function resolveIncome(draft: TrafficInjuryDraft, warnings: string[]): ResolvedIncome {
+export function resolveIncome(
+  draft: TrafficInjuryDraft,
+  warnings: string[],
+  passiveStart: string | null = null
+): ResolvedIncome {
   const eventDate = draft.common.eventDate;
   const calcDate = draft.common.calculationDate;
   const { incomeMode, fixedAmount, averageNetResult } = draft.accidentIncome;
@@ -18,38 +32,46 @@ export function resolveIncome(draft: TrafficInjuryDraft, warnings: string[]): Re
     warnings.push(`Kaza tarihi (${eventDate}) için net asgari ücret dönemi bulunamadı.`);
   }
 
-  let monthlyNetAtEvent: number;
+  let baseMonthlyAtEvent: number;
   let coefficient: number;
   if (incomeMode === "coefficient") {
     // Katsayı modu: kullanıcının bilinen ücret / asgari ücret ile bulduğu katsayı
     // kaza tarihindeki (ve sonraki dönemlerin) net asgari ücretine uygulanır.
     coefficient = computeIncomeCoefficient(draft.accidentIncome) ?? 0;
-    monthlyNetAtEvent = roundMoney((eventDateMinWage ?? 0) * coefficient);
+    baseMonthlyAtEvent = roundMoney((eventDateMinWage ?? 0) * coefficient);
   } else {
     if (incomeMode === "minWage") {
-      monthlyNetAtEvent = eventDateMinWage ?? 0;
+      baseMonthlyAtEvent = eventDateMinWage ?? 0;
     } else if (incomeMode === "fixed") {
-      monthlyNetAtEvent = fixedAmount ?? 0;
+      baseMonthlyAtEvent = fixedAmount ?? 0;
     } else {
-      monthlyNetAtEvent = averageNetResult ?? 0;
+      baseMonthlyAtEvent = averageNetResult ?? 0;
     }
-    coefficient =
-      eventDateMinWage != null && eventDateMinWage > 0
-        ? monthlyNetAtEvent / eventDateMinWage
-        : 1;
+    // 31.12.2021 ve öncesi kaza: tutar AGİ hariç girilir, oran AGİ hariç asgari ücrete göre bulunur.
+    const eventBase = eventDate <= AGI_LAST_DATE ? netMinWageExAgi(eventDate) : eventDateMinWage;
+    coefficient = eventBase != null && eventBase > 0 ? baseMonthlyAtEvent / eventBase : 1;
   }
 
-  const getMonthlyNetForDate = (date: string): number => {
-    const minWage = getNetMinWageForDate(date);
-    if (minWage == null) {
-      warnings.push(`Tarih (${date}) için net asgari ücret dönemi bulunamadı; kaza tarihi geliri kullanıldı.`);
-      return monthlyNetAtEvent;
-    }
-    if (incomeMode === "minWage") return minWage;
-    return roundMoney(minWage * coefficient);
-  };
+  const rules = createIncomeRules({
+    mode: incomeMode,
+    coefficient,
+    family: resolveAgiFamily(draft.accidentIncome.agiFamily),
+    passiveStart,
+    fallbackMonthly: baseMonthlyAtEvent,
+    warnings,
+  });
 
-  const monthlyNetAtCalculation = getMonthlyNetForDate(calcDate);
+  // Sabit ve ortalama gelirde kaza tarihindeki gelir kullanıcının girdiği tutardır.
+  // Sabit / ortalama gelirde 2022 ve sonrası kaza: girilen tutar; diğerlerinde kurallarla bulunan gelir.
+  const monthlyNetAtEvent =
+    eventDateMinWage == null || ((incomeMode === "fixed" || incomeMode === "average") && eventDate > AGI_LAST_DATE)
+      ? baseMonthlyAtEvent
+      : rules.breakdown(eventDate, "ACTIVE").monthly;
+
+  const getMonthlyNetForDate = (date: string): number => rules.breakdown(date).monthly;
+
+  const monthlyNetAtCalculation = rules.breakdown(calcDate, "ACTIVE").monthly;
+  const passiveMonthlyAtCalculation = rules.breakdown(calcDate, "PASSIVE").monthly;
 
   return {
     incomeMode,
@@ -59,5 +81,9 @@ export function resolveIncome(draft: TrafficInjuryDraft, warnings: string[]): Re
     coefficient,
     eventDateMinWage,
     getMonthlyNetForDate,
+    breakdownForDate: rules.breakdown,
+    extraBoundaries: rules.boundaries,
+    passiveMonthlyAtCalculation,
+    calcDate,
   };
 }

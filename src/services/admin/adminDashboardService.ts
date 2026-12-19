@@ -19,6 +19,8 @@ const CALC_TYPES = [
   "SGK_RECOURSE_DEATH",
   "GUARANTEE_FUND_INJURY",
   "GUARANTEE_FUND_DEATH",
+  "GUARANTEE_RECOURSE_INJURY",
+  "GUARANTEE_RECOURSE_DEATH",
 ] as const;
 
 const PAID_PLANS = new Set(["pro", "monthly", "yearly", "admin"]);

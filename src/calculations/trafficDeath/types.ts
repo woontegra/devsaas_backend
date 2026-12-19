@@ -1,3 +1,4 @@
+import type { IncomeDetail } from "../incomeCore.js";
 /** TRAFFIC_DEATH parasal destekten yoksun kalma sonucu — injury result modelinden ayrı */
 
 export interface TrafficDeathResolvedIncome {
@@ -25,6 +26,10 @@ export interface TrafficDeathProcessedClaimantRow {
   supportRate: number;
   periodDamage: number;
   periodKind: "processed_support";
+  /** Müteveffanın aktif/pasif dönemi (pasifte gelir net asgari ücrettir). */
+  phase?: "ACTIVE" | "PASSIVE";
+  /** Gelirin bileşenleri: asgari ücret, katsayı, AGİ, pasif dönem */
+  incomeDetail?: IncomeDetail;
 }
 
 export interface TrafficDeathFutureClaimantRow {
@@ -46,8 +51,10 @@ export interface TrafficDeathFutureClaimantRow {
   periodDamage: number;
   periodKind: "future_support";
   periodIndex: number;
-  /** Müteveffanın aktif/pasif dönemi (yalnız gösterim; hesap aynıdır). */
+  /** Müteveffanın aktif/pasif dönemi (pasifte gelir net asgari ücrettir). */
   phase?: "ACTIVE" | "PASSIVE";
+  /** Gelirin bileşenleri: asgari ücret, katsayı, AGİ, pasif dönem */
+  incomeDetail?: IncomeDetail;
 }
 
 export interface TrafficDeathClaimantLoss {
@@ -246,6 +253,8 @@ export interface TrafficDeathCalculationResult {
   personLives: unknown[];
   /** Pasif dönem başlangıç yaşı ve tarihi (yalnız gösterim). */
   passivePhaseAge?: number;
+  /** İşleyecek dönem artış/iskonto oranı (SGK rücu ölümde 5, diğerlerinde 10). */
+  increaseRatePercent?: number;
   passivePhaseStartDate?: string | null;
   shareRatioPeriods: Array<{
     startDate: string;
@@ -255,6 +264,8 @@ export interface TrafficDeathCalculationResult {
     periodType?: "PAST" | "FUTURE";
     shares: Record<string, string>;
     percentages: Record<string, string>;
+    /** Bu dönemde yüzdeler kesirlerden farklı */
+    fractionDiffers?: boolean;
   }>;
   columnKeys: Array<{ key: string; header: string; subLabel?: string; synthetic?: boolean }>;
   supportPeriods: unknown[];
@@ -284,6 +295,7 @@ export interface TrafficDeathCalculationResult {
   deathExpenses: TrafficDeathExpenseTotals;
   /** SGK rücu: davalılardan istenebilecek kalemler ve faizi */
   sgkRecourse?: import("../sgkRecourse.js").SgkRecourseResult;
+  guaranteeRecourse?: import("../guaranteeRecourse.js").GuaranteeRecourseResult;
   priorPaymentsTotal: number;
   priorPaymentsApplied: boolean;
   /** Yeni kart yolu. Eski kayıtlarda yoktur; yoksa priorPayments mahsubu geçerlidir. */

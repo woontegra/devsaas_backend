@@ -143,6 +143,12 @@ export function resolveTrafficDeathPersonLives(
       );
     }
 
+    // Kazadan sonra vefat: kişi vefat tarihinde destekten (paydan) çıkar.
+    const died = b.deathDate?.trim();
+    if (died && isValidIsoDateOnly(died) && compareIso(died, accidentDate) > 0 && profile.effectiveSupportEndDate) {
+      profile.effectiveSupportEndDate = minIso(profile.effectiveSupportEndDate, died);
+    }
+
     profiles.push(profile);
   }
 

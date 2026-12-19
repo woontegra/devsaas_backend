@@ -70,6 +70,10 @@ export interface SgkRecourseCategoryResult {
   endDate: string;
   /** Tedavi gideri: iş kazası değil — hesaba girmedi */
   excluded?: boolean;
+  /** Hesaplanan tutar (faiz hariç): davalılardan istenebilecek anapara */
+  calculatedAmount: number;
+  /** SGK'nın dava ile talep ettiği tutar (girildiyse) */
+  claimedAmount?: number;
 }
 
 export interface SgkRecourseResult {
@@ -252,9 +256,22 @@ export function calculateSgkRecourse(
       });
       return { notes: it.notes, date: it.date, amount, faultApplied, liabilities };
     });
+    // Hesaplanan (faiz hariç): birlikte sorumlulukta en geniş sorumluluk, değilse payların toplamı.
+    const joint = isJoint(rule);
+    const calculatedAmount = excluded
+      ? 0
+      : money(
+          itemResults.reduce((s, it) => {
+            const ps = it.liabilities.map((l) => l.principal);
+            return s + (ps.length === 0 ? 0 : joint ? Math.max(...ps) : ps.reduce((a, b) => a + b, 0));
+          }, 0)
+        );
+    const claimed = typeof cat?.claimedAmount === "number" && cat.claimedAmount > 0 ? money(cat.claimedAmount) : undefined;
     categories.push({
       key,
       label: SGK_CATEGORY_LABEL[key],
+      calculatedAmount,
+      ...(claimed != null ? { claimedAmount: claimed } : {}),
       rule,
       items: itemResults,
       interestType,

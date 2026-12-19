@@ -58,6 +58,8 @@ savedCalculationsRouter.post("/", authMiddleware, async (req, res) => {
       type === "SGK_RECOURSE_DEATH" ||
       type === "GUARANTEE_FUND_INJURY" ||
       type === "GUARANTEE_FUND_DEATH" ||
+      type === "GUARANTEE_RECOURSE_INJURY" ||
+      type === "GUARANTEE_RECOURSE_DEATH" ||
       (type === "TRAFFIC_INJURY" && typeof body.displayName === "string");
 
     if (isNamedFileSave) {
@@ -116,7 +118,9 @@ savedCalculationsRouter.put("/:id", authMiddleware, async (req, res) => {
       body.draft.calculationType !== "SGK_RECOURSE_INJURY" &&
       body.draft.calculationType !== "SGK_RECOURSE_DEATH" &&
       body.draft.calculationType !== "GUARANTEE_FUND_INJURY" &&
-      body.draft.calculationType !== "GUARANTEE_FUND_DEATH")
+      body.draft.calculationType !== "GUARANTEE_FUND_DEATH" &&
+      body.draft.calculationType !== "GUARANTEE_RECOURSE_INJURY" &&
+      body.draft.calculationType !== "GUARANTEE_RECOURSE_DEATH")
   ) {
     res.status(400).json({
       code: "INVALID_BODY",

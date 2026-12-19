@@ -8,13 +8,46 @@
  * Faiz: her ödemenin kendi tarihinden (ya da takip / dava tarihinden) bitiş tarihine kadar;
  *   yasal faiz ve avans faizi dönem dönem, elle oran sabit (anapara × oran × gün / 36500).
  * Zamanaşımı: süre kullanıcı tarafından girilir; program karar vermez, yalnızca uyarır.
+ * Teminat limiti: Güvence Hesabının ödemeleri kaza tarihindeki ZMSS kişi başı limitleriyle sınırlıdır
+ *   (Sigortacılık K. m.14, Güvence Hesabı Yönetmeliği). "Sakatlanma ve ölüm" ile "sağlık / tedavi
+ *   gideri (bakıcı dahil)" limitleri birbirinden bağımsızdır; faiz limite girmez. Limiti aşan kısım
+ *   ödeme tarihi sırasıyla en son ödemelerden düşülür ve rücu hesabına alınmaz.
  */
 import { ADVANCE_INTEREST_RATE_PERIODS } from "../data/advanceInterestRates.js";
 import { LEGAL_INTEREST_RATE_PERIODS } from "../data/legalInterestRates.js";
+import { zmtsPersonLimitAt } from "../data/zmtsLimits.js";
 import { accrueInterest, type SgkInterestSegment } from "./sgkRecourse.js";
 
 export type GrDefendantRole = "OPERATOR" | "DRIVER" | "THIEF";
 export type GrReason = "UNINSURED" | "STOLEN" | "OTHER";
+export type GrPaymentKind = "BODILY" | "HEALTH";
+
+export interface GrGarameInput {
+  /** Kaza başı limit; boşsa otomobil grubu limiti (kişi başı × 5) */
+  accidentLimit?: number;
+  /** Bu zarar görenin tazminatı */
+  ownCompensation?: number;
+  /** Aynı kazadaki bütün zarar görenlerin toplam tazminatı (bu kişi dahil) */
+  totalCompensation?: number;
+}
+
+export interface GrGarameRow {
+  accidentLimit: number;
+  accidentLimitSource: "TABLE" | "USER";
+  own: number;
+  total: number;
+  exceeded: boolean;
+  /** Garame payı; toplam kaza başı limiti aşmıyorsa null */
+  share: number | null;
+}
+
+/** Otomobil / insan taşıma grubunda kaza başı limit, kişi başı limitin 5 katıdır (SEDDK tarifeleri). */
+const OTOMOBIL_ACCIDENT_FACTOR = 5;
+
+export const GR_KIND_LABEL: Record<GrPaymentKind, string> = {
+  BODILY: "Sakatlanma / ölüm",
+  HEALTH: "Sağlık / tedavi gideri (bakıcı dahil)",
+};
 
 export const GR_ROLE_LABEL: Record<GrDefendantRole, string> = {
   OPERATOR: "Araç işleteni (sahibi)",
@@ -41,7 +74,11 @@ export interface GrDraft {
   driverFault?: number;
   injuredFault?: number;
   externalFault?: number;
-  payments?: Array<{ id: string; notes?: string; date?: string; amount?: number }>;
+  payments?: Array<{ id: string; notes?: string; date?: string; amount?: number; kind?: GrPaymentKind }>;
+  /** Kişi başı teminat limitleri; boşsa kaza tarihindeki ZMSS limiti kullanılır. */
+  teminat?: { bodilyLimit?: number; healthLimit?: number };
+  /** Aynı kazada birden fazla zarar gören varsa garame (Yönetmelik m.18), tür bazında. */
+  garame?: { enabled?: boolean; bodily?: GrGarameInput; health?: GrGarameInput };
   /** Tamamı (varsayılan) ya da sürücünün kusuru oranında */
   mode?: "FULL" | "FAULT";
   interest?: {
@@ -64,7 +101,13 @@ export interface GrDraft {
 export interface GrPaymentResult {
   notes?: string;
   date?: string;
+  kind: GrPaymentKind;
+  /** Güvence Hesabının ödediği tutar */
   amount: number;
+  /** Teminat limitini aşan, hesaptan çıkarılan kısım */
+  limitExcess: number;
+  /** Limit içinde kalan (hesaba alınan) tutar */
+  countedAmount: number;
   /** Davalıların birlikte sorumlu olduğu anapara */
   principal: number;
   interestStart?: string;
@@ -86,6 +129,8 @@ export interface GrResult {
   limitationYears?: number;
   limitationFrom?: "PAYMENT" | "EVENT";
   suitDate?: string;
+  /** Kaza tarihindeki kişi başı teminat limitleri ve tür bazında karşılaştırma */
+  teminat: Array<{ kind: GrPaymentKind; limit: number | null; limitSource: "TABLE" | "USER" | "NONE"; garame?: GrGarameRow; cap: number | null; paidTotal: number; countedTotal: number; excess: number }>;
   warnings: string[];
 }
 
@@ -141,7 +186,22 @@ export function validateGrDraft(raw: unknown): { draft: GrDraft | null; errors: 
   pays.forEach((p, i) => {
     if (typeof p.amount === "number" && p.amount < 0) push(`payments[${i}].amount`, `${i + 1}. ödemenin tutarı negatif olamaz.`);
     if ((p.amount ?? 0) > 0 && !isIso(p.date)) push(`payments[${i}].date`, `${i + 1}. ödemenin tarihi girilmelidir.`);
+    if (p.kind != null && p.kind !== "BODILY" && p.kind !== "HEALTH") push(`payments[${i}].kind`, `${i + 1}. ödemenin türü seçilmelidir.`);
   });
+  for (const [k, v] of [["teminat.bodilyLimit", d.teminat?.bodilyLimit], ["teminat.healthLimit", d.teminat?.healthLimit]] as const) {
+    if (v != null && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) push(k, "Teminat limiti doğru girilmelidir.");
+  }
+  if (d.garame?.enabled) {
+    const kindsUsed = new Set(pays.filter((p) => (p.amount ?? 0) > 0).map((p) => p.kind ?? "BODILY"));
+    for (const [k, key, g] of [["BODILY", "bodily", d.garame.bodily], ["HEALTH", "health", d.garame.health]] as const) {
+      if (!kindsUsed.has(k)) continue;
+      const own = g?.ownCompensation ?? 0;
+      const total = g?.totalCompensation ?? 0;
+      if (!(own > 0)) push(`garame.${key}.ownCompensation`, `Garame için bu zarar görenin tazminatı girilmelidir (${GR_KIND_LABEL[k].toLocaleLowerCase("tr-TR")}).`);
+      if (!(total > 0)) push(`garame.${key}.totalCompensation`, `Garame için toplam tazminat girilmelidir (${GR_KIND_LABEL[k].toLocaleLowerCase("tr-TR")}).`);
+      if (own > 0 && total > 0 && own > total + 0.001) push(`garame.${key}.totalCompensation`, "Toplam tazminat, bu zarar görenin tazminatından küçük olamaz.");
+    }
+  }
   if (fromLawsuit && !isIso(d.interest?.lawsuitDate)) push("interest.lawsuitDate", "Faiz için takip / dava tarihi girilmelidir.");
   if (d.interest?.type === "MANUAL") {
     const r = d.interest.manualRate;
@@ -173,11 +233,75 @@ export function calculateGr(d: GrDraft): GrResult {
   const limFrom = d.limitation?.from ?? "PAYMENT";
   const suitDate = d.limitation?.suitDate;
 
-  const payments: GrPaymentResult[] = (d.payments ?? [])
-    .filter((p) => (p.amount ?? 0) > 0)
-    .map((p) => {
+  // Teminat limiti: tür bazında, ödeme tarihi sırasıyla doldurulur; aşan kısım son ödemelerden düşülür.
+  const tableLimit = d.eventDate ? zmtsPersonLimitAt(d.eventDate) : null;
+  const userLimit = { BODILY: d.teminat?.bodilyLimit, HEALTH: d.teminat?.healthLimit };
+  const kinds: GrPaymentKind[] = ["BODILY", "HEALTH"];
+  const limitOf = (k: GrPaymentKind): { limit: number | null; source: "TABLE" | "USER" | "NONE" } => {
+    const u = userLimit[k];
+    if (typeof u === "number" && u > 0) return { limit: money(u), source: u === tableLimit ? "TABLE" : "USER" };
+    return tableLimit != null ? { limit: tableLimit, source: "TABLE" } : { limit: null, source: "NONE" };
+  };
+  const valid = (d.payments ?? []).filter((p) => (p.amount ?? 0) > 0);
+  const excessByIndex = new Map<number, number>();
+  const teminat: GrResult["teminat"] = [];
+  const tl = (n: number) => `${n.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;
+  for (const k of kinds) {
+    const idx = valid.map((p, i) => ({ p, i })).filter(({ p }) => (p.kind ?? "BODILY") === k);
+    if (idx.length === 0) continue;
+    const { limit, source } = limitOf(k);
+    const paidTotal = money(idx.reduce((s, { p }) => s + (p.amount ?? 0), 0));
+
+    // Garame (Yönetmelik m.18): toplam tazminat kaza başı limiti aşarsa bu zarar görenin payı
+    // = kaza başı limit × kendi tazminatı ÷ toplam tazminat.
+    let garame: GrGarameRow | undefined;
+    const g = d.garame?.enabled ? (k === "BODILY" ? d.garame.bodily : d.garame.health) : undefined;
+    if (g && (g.ownCompensation ?? 0) > 0 && (g.totalCompensation ?? 0) > 0) {
+      const tableAcc = tableLimit != null ? money(tableLimit * OTOMOBIL_ACCIDENT_FACTOR) : null;
+      const accidentLimit = typeof g.accidentLimit === "number" && g.accidentLimit > 0 ? money(g.accidentLimit) : tableAcc;
+      if (accidentLimit != null) {
+        const own = money(g.ownCompensation!);
+        const total = money(g.totalCompensation!);
+        const exceeded = total > accidentLimit;
+        const share = exceeded ? money((accidentLimit * own) / total) : null;
+        garame = { accidentLimit, accidentLimitSource: accidentLimit === tableAcc ? "TABLE" : "USER", own, total, exceeded, share };
+      } else {
+        warnings.push(`Garame için kaza başı limit bulunamadı (${GR_KIND_LABEL[k].toLocaleLowerCase("tr-TR")}); garame uygulanmadı.`);
+      }
+    }
+    const garameCap = garame?.share ?? null;
+    const cap = limit == null ? garameCap : garameCap == null ? limit : Math.min(limit, garameCap);
+
+    let excess = 0;
+    if (cap != null) {
+      let remaining = cap;
+      for (const { p, i } of [...idx].sort((a, b) => (a.p.date ?? "").localeCompare(b.p.date ?? "") || a.i - b.i)) {
+        const amt = money(p.amount ?? 0);
+        const counted = money(Math.max(0, Math.min(amt, remaining)));
+        remaining = money(remaining - counted);
+        const cut = money(amt - counted);
+        if (cut > 0) {
+          excessByIndex.set(i, cut);
+          excess = money(excess + cut);
+        }
+      }
+      if (excess > 0) {
+        const which = garameCap != null && garameCap === cap ? `garame payını (${tl(cap)})` : `kaza tarihindeki kişi başı teminat limitini (${tl(cap)})`;
+        warnings.push(`${GR_KIND_LABEL[k]} ödemelerinin toplamı (${tl(paidTotal)}) ${which} aşıyor; aşan ${tl(excess)} rücu hesabından çıkarıldı.`);
+      }
+    }
+    if (limit == null) {
+      warnings.push(`Kaza tarihindeki kişi başı teminat limiti bulunamadı (${GR_KIND_LABEL[k].toLocaleLowerCase("tr-TR")}); kişi başı limit kontrolü yapılmadı.`);
+    }
+    teminat.push({ kind: k, limit, limitSource: source, ...(garame ? { garame } : {}), cap, paidTotal, countedTotal: money(paidTotal - excess), excess });
+  }
+
+  const payments: GrPaymentResult[] = valid
+    .map((p, i) => {
       const amount = money(p.amount ?? 0);
-      const principal = mode === "FAULT" ? money(amount * (driverFault / 100)) : amount;
+      const limitExcess = excessByIndex.get(i) ?? 0;
+      const countedAmount = money(amount - limitExcess);
+      const principal = mode === "FAULT" ? money(countedAmount * (driverFault / 100)) : countedAmount;
       const start = fromLawsuit ? d.interest?.lawsuitDate : p.date;
       const acc = start && endDate ? accrueInterest(principal, start, endDate, rates, warnings) : { interest: 0, segments: [] };
       let limitation: GrPaymentResult["limitation"];
@@ -193,7 +317,7 @@ export function calculateGr(d: GrDraft): GrResult {
           }
         }
       }
-      return { notes: p.notes, date: p.date, amount, principal, interestStart: start, interest: acc.interest, segments: acc.segments, ...(limitation ? { limitation } : {}) };
+      return { notes: p.notes, date: p.date, kind: p.kind ?? "BODILY", amount, limitExcess, countedAmount, principal, interestStart: start, interest: acc.interest, segments: acc.segments, ...(limitation ? { limitation } : {}) };
     });
 
   return {
@@ -209,6 +333,7 @@ export function calculateGr(d: GrDraft): GrResult {
     limitationYears: years,
     limitationFrom: years ? limFrom : undefined,
     suitDate: years ? suitDate : undefined,
+    teminat,
     warnings,
   };
 }
@@ -216,10 +341,13 @@ export function calculateGr(d: GrDraft): GrResult {
 /** Ekranda ve raporda yazılan ara adımlar (bir ödeme için). */
 export function grExplainLines(p: GrPaymentResult, r: GrResult, fmt: (n: number) => string): string[] {
   const lines: string[] = [];
+  if (p.limitExcess > 0) {
+    lines.push(`Teminat limitini aşan kısım hesaptan çıkarıldı: ${fmt(p.amount)} − ${fmt(p.limitExcess)} = ${fmt(p.countedAmount)}`);
+  }
   if (r.mode === "FAULT") {
-    lines.push(`Sürücünün kusuru oranında: ${fmt(p.amount)} × %${r.driverFault.toLocaleString("tr-TR")} = ${fmt(p.principal)}`);
+    lines.push(`Sürücünün kusuru oranında: ${fmt(p.countedAmount)} × %${r.driverFault.toLocaleString("tr-TR")} = ${fmt(p.principal)}`);
   } else {
-    lines.push(`Ödenen tutarın tamamı: ${fmt(p.amount)}`);
+    lines.push(`${p.limitExcess > 0 ? "Hesaba alınan tutarın" : "Ödenen tutarın"} tamamı: ${fmt(p.countedAmount)}`);
   }
   for (const d of r.defendants) lines.push(`${d.name} — birlikte sorumlu olduğu tutar: ${fmt(p.principal)}`);
   return lines;

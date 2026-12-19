@@ -48,6 +48,8 @@ export interface ShareEntry {
   fraction: string;
   rate: number;
   percentage: number;
+  /** Hesapta kullanılan pay kesirdeki 2-1 düzeninden farklı (çıkan çocuğun payı ana-babaya aktarılmadığı için). */
+  differsFromFraction?: boolean;
 }
 
 export interface SupportPeriod {
@@ -73,6 +75,8 @@ export interface SupportPeriodMotorResult {
     periodType?: "PAST" | "FUTURE";
     shares: Record<string, string>;
     percentages: Record<string, string>;
+    /** Bu dönemde yüzdeler kesirlerden farklı */
+    fractionDiffers?: boolean;
   }>;
   columnKeys: Array<{ key: string; header: string; subLabel?: string; synthetic?: boolean }>;
   personLives: PersonLifeProfile[];
@@ -104,6 +108,8 @@ export interface ParsedSupportContext {
   probableFamily: ProbableFamilyPlan | null;
   /** Eş çıktıktan sonra doğacak farazi çocuk yoksa da muhtemel eş girsin mi (seçimlik). */
   probableSpouseAfterExit: boolean;
+  /** Eş çıkınca muhtemel eşle birlikte kaç farazi çocuk (0–2) */
+  probableSpouseAfterExitChildCount: number;
   /** Askerlik başlangıcı (dahil) — yalnız askerliğini yapmamış erkek müteveffa. */
   militaryStartDate: string | null;
   /** Askerlik bitişinden sonraki ilk gün (hariç sınır). */

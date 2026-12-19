@@ -59,6 +59,8 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
   return {
     calculationHashVersion: CALCULATION_HASH_VERSION,
     calculationType: draft.calculationType,
+    // Pay hesabı yöntemi yalnız yüzde esası seçildiyse eklenir.
+    ...(draft.shareMethod === "PERCENT" ? { shareMethod: "PERCENT" } : {}),
     employmentStatus: draft.employmentStatus ?? null,
     common: {
       eventDate: normalizeDate(draft.common?.eventDate),
@@ -100,6 +102,9 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     ...(typeof draft.passivePhaseAge === "number" ? { passivePhaseAge: draft.passivePhaseAge } : {}),
     ...(draft.deceasedFamilyInfo?.probableSpouseAfterExit === true ? { probableSpouseAfterExit: true } : {}),
     ...(draft.deceasedFamilyInfo?.widowProbableChildCount === 1 ? { widowProbableChildCount: 1 } : {}),
+    ...(draft.deceasedFamilyInfo?.widowRemarriage === true ? { widowRemarriage: true } : {}),
+    ...(draft.deceasedFamilyInfo?.probableFamilyDisabled === true ? { probableFamilyDisabled: true } : {}),
+    ...(draft.deceasedFamilyInfo?.probableSpouseAfterExitChildCount ? { probableSpouseAfterExitChildCount: draft.deceasedFamilyInfo.probableSpouseAfterExitChildCount } : {}),
     capitalValueDocuments: (draft.capitalValueDocuments ?? []).map((d) => ({
       amount: normalizeMoneyOrNull(d.amount),
       ...(d.beneficiaryId?.trim() ? { beneficiaryId: d.beneficiaryId.trim() } : {}),

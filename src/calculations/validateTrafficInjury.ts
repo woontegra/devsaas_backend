@@ -13,6 +13,7 @@ import type {
 import { CALCULATION_SCHEMA_VERSION, isWorkCalculationType } from "./types.js";
 import { resolvePsdRule, resolveSocialAidRule, type PsdParty, type PsdRuleResult, type PsdSettings } from "./psdRule.js";
 import { validateSgkRecourseBlock } from "./sgkRecourse.js";
+import { validateGuaranteeRecourseBlock } from "./guaranteeRecourse.js";
 import { isGarameEnabled } from "./trafficInjury/insuranceGarame.js";
 import { deriveTemporaryPeriodDayCount } from "./trafficInjury/temporaryPeriodDayCount.js";
 import {
@@ -453,7 +454,7 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  if (!isObject(input) || (input.calculationType !== "TRAFFIC_INJURY" && input.calculationType !== "WORK_INJURY" && input.calculationType !== "SGK_RECOURSE_INJURY" && input.calculationType !== "GUARANTEE_FUND_INJURY")) {
+  if (!isObject(input) || (input.calculationType !== "TRAFFIC_INJURY" && input.calculationType !== "WORK_INJURY" && input.calculationType !== "SGK_RECOURSE_INJURY" && input.calculationType !== "GUARANTEE_FUND_INJURY" && input.calculationType !== "GUARANTEE_RECOURSE_INJURY")) {
     return fail("Geçersiz trafik yaralanma taslağı.");
   }
   if (input.schemaVersion !== CALCULATION_SCHEMA_VERSION) {
@@ -554,6 +555,11 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
       (field, code, message) => pushError(errors, field, code, message)
     );
   }
+  if (draft.calculationType === "GUARANTEE_RECOURSE_INJURY") {
+    validateGuaranteeRecourseBlock(draft.guaranteeRecourse, false, new Set(["BODILY", "HEALTH"]), (field, message) =>
+      pushError(errors, field, "INVALID", message)
+    );
+  }
   validateInsurancePayments(errors, warnings, draft.zmtsPayments ?? [], "zmtsPayments", ZMTS_DEFENDANT_TYPE, defendants);
   validateInsurancePayments(errors, warnings, draft.cascoPayments ?? [], "cascoPayments", CASCO_DEFENDANT_TYPE, defendants);
   validateInsurancePayments(errors, warnings, draft.workInsurerPayments ?? [], "workInsurerPayments", "WORK_ACCIDENT_INSURER", defendants);
@@ -602,6 +608,9 @@ export function validateTrafficInjuryDraft(input: unknown): CalculationValidateR
     ],
     ...(draft.calculationType === "SGK_RECOURSE_INJURY"
       ? ([["sgkRecourse", ["sgkRecourse"], () => true]] as typeof checks)
+      : []),
+    ...(draft.calculationType === "GUARANTEE_RECOURSE_INJURY"
+      ? ([["guaranteeRecourse", ["guaranteeRecourse"], () => true]] as typeof checks)
       : []),
   ];
 

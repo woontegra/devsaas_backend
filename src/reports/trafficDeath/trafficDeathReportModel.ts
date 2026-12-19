@@ -3,6 +3,7 @@
  * Yalnızca hesap motorunun ürettiği sonucu ve girdideki kimlik alanlarını biçimler.
  * Pay, faiz, kusur, evlenme oranı ve tazminat burada yeniden hesaplanmaz.
  */
+import { guaranteeRecourseConclusionItems } from "../guaranteeRecourseReport.js";
 import { funeralAidExplainLines, sgkExplainLines } from "../../calculations/psdRule.js";
 import type { PersonLifeProfile } from "../../calculations/trafficDeath/supportPeriods/personLifeTypes.js";
 import type {
@@ -19,6 +20,7 @@ import {
   formatPercent,
   formatTrhYmd,
 } from "../trafficInjury/reportFormat.js";
+import { calendarSpanYmd } from "../../calculations/trafficInjury/dateUtils.js";
 
 const LIFE_TABLE_LABEL = "TRH 2010";
 
@@ -148,6 +150,11 @@ export interface TrafficDeathReportModel {
   shareIntro: string;
   shareDistribution: ReportGrid;
   sharePercentages: ReportGrid;
+  /** Kesir ile yüzdenin farklı olduğu dönem varsa tablo altı notu (pay tabloları, 6.2, 7.2). */
+  shareFractionNote: string | null;
+  shareMethodNote: string;
+  processedShareNote: boolean;
+  futureShareNote: boolean;
   processed: PeriodTables | null;
   processedEmpty: string | null;
   future: PeriodTables | null;
@@ -158,6 +165,8 @@ export interface TrafficDeathReportModel {
   /** Öğrenim bitiş tarihi girilmişse yetiştirme gideri tabloları. */
   educationExpensePast: ReportGrid | null;
   educationExpenseFuture: ReportGrid | null;
+  /** İşleyecek dönem artış/iskonto oranı (%). */
+  increaseRatePercent: number;
   educationExpenseSummary: ReportGrid | null;
   educationExpenseNote: string | null;
   lossCalculation: ReportGrid;
@@ -173,6 +182,8 @@ export interface TrafficDeathReportModel {
   /** SGK rücu: SGK'nın ödedikleri ve faizi (yalnız SGK rücu ölüm dosyasında) */
   sgkRecourse?: import("../../calculations/sgkRecourse.js").SgkRecourseResult;
   sgkRecourseHeading?: string;
+  guaranteeRecourse?: import("../../calculations/guaranteeRecourse.js").GuaranteeRecourseResult;
+  guaranteeRecourseHeading?: string;
   finals: ReportGrid;
   closing: string;
   /** Sonuç: giriş cümlesi, numaralı kalemler ve kapanış. */
@@ -203,6 +214,8 @@ function moneyOperand(value: number): string {
 function ratePoint(value: number): string {
   return `%${value}`;
 }
+
+export const SHARE_FRACTION_NOTE = "Destekten çıkan çocuğun payı ana-babaya aktarılmadığından yüzdeler kesirlerden farklıdır.";
 
 function shareCell(fraction: string | null | undefined, percentage: number | null | undefined): string {
   const frac = fraction?.trim() || "—";
@@ -337,13 +350,34 @@ function buildProcessed(rows: TrafficDeathProcessedClaimantRow[], includeIds: Re
     rows,
     (row) =>
       [row.startDate, row.endDate, row.dayCount, row.monthlyNetIncome, row.dailyNetIncome, row.periodIncome].join("|"),
-    ["Gün", "Aylık Net Gelir", "Günlük Net Gelir", "Dönem Geliri"],
-    (row) => [
-      String(row.dayCount),
-      formatMoney(row.monthlyNetIncome),
-      formatMoney(row.dailyNetIncome),
-      formatMoney(row.periodIncome),
-    ]
+    [
+      "Gün",
+      // AGİ eklenen dönem varsa gelir bileşenleri: AGİ hariç net asgari ücret, katsayı, AGİ.
+      ...(rows.some((r) => (r.incomeDetail?.agi ?? 0) > 0)
+        ? ["Net Asgari Ücret (AGİ hariç)", ...(rows.some((r) => r.incomeDetail?.coefficient != null) ? ["Katsayı"] : []), "AGİ"]
+        : []),
+      "Aylık Net Gelir",
+      "Günlük Net Gelir",
+      "Dönem Geliri",
+    ],
+    (row) => {
+      const agiCols = rows.some((r) => (r.incomeDetail?.agi ?? 0) > 0);
+      const coefCol = agiCols && rows.some((r) => r.incomeDetail?.coefficient != null);
+      const d = row.incomeDetail;
+      return [
+        String(row.dayCount),
+        ...(agiCols
+          ? [
+              d ? formatMoney(d.minWage) : "—",
+              ...(coefCol ? [d?.coefficient != null ? d.coefficient.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : "—"] : []),
+              d && d.agi > 0 ? formatMoney(d.agi) : "—",
+            ]
+          : []),
+        formatMoney(row.monthlyNetIncome),
+        formatMoney(row.dailyNetIncome),
+        formatMoney(row.periodIncome),
+      ];
+    }
   );
 }
 
@@ -393,6 +427,8 @@ export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx"
       ? "SGK_Rucu"
       : draft.calculationType === "GUARANTEE_FUND_DEATH"
         ? "Guvence_Hesabi"
+        : draft.calculationType === "GUARANTEE_RECOURSE_DEATH"
+          ? "Guvence_Rucu"
         : draft.calculationType === "WORK_DEATH"
           ? "Is_Kazasi"
           : "Trafik_Kazasi";
@@ -404,7 +440,8 @@ export function buildTrafficDeathReportModel(
   result: TrafficDeathCalculationResult,
   now = new Date()
 ): TrafficDeathReportModel {
-  sgkRecourseReport = draft.calculationType === "SGK_RECOURSE_DEATH";
+  sgkRecourseReport = draft.calculationType === "SGK_RECOURSE_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
+  const isGr = draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
   const shownIds = new Set(result.claimantLosses.map((c) => c.claimantId));
   const withStatus = (row: { claimantName: string; relationLabel?: string | null; claimantStatus?: string | null }) =>
     claimantLabel(row.claimantName, row.relationLabel) + (row.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : "");
@@ -417,12 +454,20 @@ export function buildTrafficDeathReportModel(
   const calculationDate = formatDateIso(draft.common.calculationDate);
 
   const metaRows: Array<[string, string]> = [
-    ["Hesaplama Türü", isSgk ? "SGK rücu (iş kazası nedeniyle destekten yoksun kalma)" : `${isWork ? "İş kazası" : "Trafik kazası"} nedeniyle destekten yoksun kalma`],
+    [
+      "Hesaplama Türü",
+      isSgk
+        ? "SGK rücu (iş kazası nedeniyle destekten yoksun kalma)"
+        : isGr
+          ? "Güvence Hesabı rücu (trafik kazası nedeniyle destekten yoksun kalma)"
+          : `${isWork ? "İş kazası" : "Trafik kazası"} nedeniyle destekten yoksun kalma`,
+    ],
     ["Kaza Tarihi", eventDate],
     ["Hesap Tarihi", calculationDate],
     ["Müteveffa", deceasedName],
     ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["Davacı", "Sosyal Güvenlik Kurumu (SGK)"]] as Array<[string, string]>) : []),
     ...(draft.calculationType === "GUARANTEE_FUND_DEATH" ? ([["Davalı", "Güvence Hesabı"]] as Array<[string, string]>) : []),
+    ...(isGr ? ([["Davacı", "Güvence Hesabı"]] as Array<[string, string]>) : []),
   ];
   const fileName = draft.common.internalFileName?.trim();
   if (fileName) metaRows.push(["Dosya / Hesap Adı", fileName]);
@@ -513,6 +558,7 @@ export function buildTrafficDeathReportModel(
       relation,
       formatDateIso(life.birthDate),
       calendarAge(life.ageAtAccident),
+      calendarAge(calendarSpanYmd(life.birthDate, draft.common.calculationDate)),
       formatTrhYmd({
         year: life.remainingLifetime.years,
         month: life.remainingLifetime.months,
@@ -535,6 +581,10 @@ export function buildTrafficDeathReportModel(
       return personName ? `${column.header} (${personName})` : column.header;
     }),
   ];
+  // Yüzdenin kesirden farklı olduğu dönemler (çıkan çocuğun payı ana-babaya aktarılmaz).
+  const differingShareRanges = result.shareRatioPeriods.filter((p) => p.fractionDiffers === true);
+  const overlapsDiffering = (start: string, end: string) =>
+    differingShareRanges.some((p) => start <= p.endDate && end >= p.startDate);
   const shareDistributionRows: string[][] = [];
   const sharePercentageRows: string[][] = [];
   for (const period of result.shareRatioPeriods) {
@@ -758,7 +808,7 @@ export function buildTrafficDeathReportModel(
             ? "İşlemiş dönem: tarihsel net asgari ücret / 30 × gün × %5 (anne ve baba ayrı)."
             : null,
           educationExpenseFuture
-            ? `İşleyecek dönem: hesap tarihi net asgari ücreti baz alınarak %10 artış / %10 iskonto yöntemi${educationExpenseResult!.futureBaseNetMinWage != null ? ` (baz ${formatMoney(educationExpenseResult!.futureBaseNetMinWage)})` : ""}.`
+            ? `İşleyecek dönem: hesap tarihi net asgari ücreti baz alınarak %${result.increaseRatePercent ?? 10} artış / %${result.increaseRatePercent ?? 10} iskonto yöntemi${educationExpenseResult!.futureBaseNetMinWage != null ? ` (baz ${formatMoney(educationExpenseResult!.futureBaseNetMinWage)})` : ""}.`
             : null,
           "Yetiştirme gideri, müteveffa kusur indiriminden önce ilgili ebeveynin toplam zararından düşülmüştür.",
         ]
@@ -807,7 +857,7 @@ export function buildTrafficDeathReportModel(
     formatMoney(row.lossAfterMarriageProbability),
   ]);
   const hasWorkPayments = (result.updatedWorkPaymentTotal ?? 0) > 0;
-  const noCasco = draft.calculationType === "GUARANTEE_FUND_DEATH";
+  const noCasco = draft.calculationType === "GUARANTEE_FUND_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
   const lossInsuranceRows = result.claimantLosses.map((row) => [
     withStatus(row),
     formatMoney(row.capitalValueDeduction ?? 0),
@@ -983,6 +1033,7 @@ export function buildTrafficDeathReportModel(
       .map((r) => `${(r.relationLabel || "hak sahibi").toLocaleLowerCase("tr-TR")} ${r.claimantName} için ${formatMoney(r.claimableFromInsurer)}`);
     if (parts.length > 0) conclusionItems.push(`${label} garame hesabına göre ${company} istenebilecek tutar: ${parts.join("; ")},`);
   }
+  if (result.guaranteeRecourse) conclusionItems.push(...guaranteeRecourseConclusionItems(result.guaranteeRecourse));
   const conclusionLines = [
     `${formatDateIso(draft.common.eventDate)} kaza tarihi ve ${calculationDate} hesap tarihi esas alınarak yukarıda açıklanan şekilde yapılan hesaplamaya göre;`,
     ...conclusionItems.map((text, i) => `${i + 1}. ${text}`),
@@ -1003,7 +1054,7 @@ export function buildTrafficDeathReportModel(
       "İşlemiş ve işleyecek dönem cetvellerindeki gelir tutarları, yukarıdaki gelir esası üzerinden hesap motorunun ürettiği dönem değerleridir.",
     faultRows,
     claimantLives: {
-      columns: ["Hak Sahibi", "Durumu", "Yakınlık", "Doğum Tarihi", "Kaza Tarihindeki Yaş", "Bakiye Ömür"],
+      columns: ["Hak Sahibi", "Durumu", "Yakınlık", "Doğum Tarihi", "Kaza Tarihindeki Yaş", "Hesap Tarihindeki Yaş", "Bakiye Ömür"],
       rows: claimantLifeRows,
     },
     claimantSupport: {
@@ -1019,6 +1070,13 @@ export function buildTrafficDeathReportModel(
       columns: shareColumns,
       rows: sharePercentageRows,
     },
+    shareFractionNote: differingShareRanges.length > 0 ? SHARE_FRACTION_NOTE : null,
+    shareMethodNote:
+      draft.shareMethod === "PERCENT"
+        ? "Paylar yüzde esasına göre hesaplanmıştır."
+        : "Paylar pay esasına göre, tablodaki kesirlerle hesaplanmıştır.",
+    processedShareNote: result.processedPeriods.some((r) => overlapsDiffering(r.startDate, r.endDate)),
+    futureShareNote: result.futurePeriods.some((r) => overlapsDiffering(r.startDate, r.endDate)),
     processed: buildProcessed(result.processedPeriods, shownIds),
     processedEmpty: result.processedPeriods.length === 0 ? "İşlemiş dönem satırı yok." : null,
     future: buildFuture(result.futurePeriods, shownIds),
@@ -1034,6 +1092,7 @@ export function buildTrafficDeathReportModel(
     insuranceHeading: noCasco ? "9. GÜVENCE HESABI ÖDEMELERİ MAHSUP HESABI" : "9. SİGORTA VE KASKO MAHSUP HESABI",
     educationExpensePast,
     educationExpenseFuture,
+    increaseRatePercent: result.increaseRatePercent ?? 10,
     educationExpenseSummary,
     educationExpenseNote,
     lossCalculation: {
@@ -1092,7 +1151,7 @@ export function buildTrafficDeathReportModel(
     },
     garame,
     otherItems: otherItems.length > 0 ? otherItems : null,
-    conclusionTitle: result.sgkRecourse
+    conclusionTitle: result.sgkRecourse || result.guaranteeRecourse
       ? otherItems.length > 0
         ? "13. SONUÇ"
         : "12. SONUÇ"
@@ -1103,6 +1162,12 @@ export function buildTrafficDeathReportModel(
       ? {
           sgkRecourse: result.sgkRecourse,
           sgkRecourseHeading: otherItems.length > 0 ? "12. SGK'NIN ÖDEDİKLERİ VE FAİZ" : "11. SGK'NIN ÖDEDİKLERİ VE FAİZ",
+        }
+      : {}),
+    ...(result.guaranteeRecourse
+      ? {
+          guaranteeRecourse: result.guaranteeRecourse,
+          guaranteeRecourseHeading: otherItems.length > 0 ? "12. GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ" : "11. GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ",
         }
       : {}),
     finals: {

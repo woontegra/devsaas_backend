@@ -1,5 +1,6 @@
 import { sgkExplainLines } from "../../calculations/psdRule.js";
-import { sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
+import { sgkClaimComparisonBlocks, sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
+import { guaranteeRecourseConclusionItems, guaranteeRecourseReportBlocks } from "../guaranteeRecourseReport.js";
 import type { DefendantParty, DefendantType, IncomeMode, TrafficInjuryDraft } from "../../calculations/types.js";
 import type { TrafficInjuryCalculationResult, TrafficInjuryPeriodRow, InsuranceDeductionGroup } from "../../calculations/trafficInjury/types.js";
 import { computeEffectiveTemporaryRange } from "../../calculations/tempIncapacityPeriodUtils.js";
@@ -46,6 +47,7 @@ function injuryTypeLabel(t: string): string {
   if (t === "WORK_INJURY") return "İş Kazası Yaralanma";
   if (t === "SGK_RECOURSE_INJURY") return "SGK Rücu Yaralanma";
   if (t === "GUARANTEE_FUND_INJURY") return "Güvence Hesabı Yaralanma";
+  if (t === "GUARANTEE_RECOURSE_INJURY") return "Güvence Hesabı Rücu Yaralanma";
   return "Trafik Kazası Yaralanma";
 }
 
@@ -68,8 +70,8 @@ const INCOME_MODE_LABELS: Record<IncomeMode, string> = {
   coefficient: "Katsayı (asgari ücret × katsayı)",
 };
 
-function defendantDisplayName(d: DefendantParty): string {
-  const typeLabel = DEFENDANT_LABELS[d.type] ?? d.type;
+function defendantDisplayName(d: DefendantParty, guarantee = false): string {
+  const typeLabel = guarantee && d.type === "COMPULSORY_TRAFFIC_INSURER" ? "Güvence Hesabı" : DEFENDANT_LABELS[d.type] ?? d.type;
   const name =
     d.organizationName?.trim() ||
     [d.firstName, d.lastName].filter(Boolean).join(" ").trim() ||
@@ -202,7 +204,9 @@ function legalInterestDeductionBlock(title: string, group: InsuranceDeductionGro
 /** Sonuç: her kalem ayrı numaralı madde; toplam yazılmaz. */
 function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryCalculationResult): Block[] {
   const c = draft.common;
-  const fault = `davacı kusuru (${formatPercent(result.injuredFaultRate)}) düşüldükten sonra`;
+  const who =
+    draft.calculationType === "SGK_RECOURSE_INJURY" ? "dava dışı işçi" : draft.calculationType === "GUARANTEE_RECOURSE_INJURY" ? "dava dışı zarar gören" : "davacı";
+  const fault = `${who} kusuru (${formatPercent(result.injuredFaultRate)}) düşüldükten sonra`;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const items: string[] = [];
 
@@ -243,6 +247,7 @@ function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryC
   for (const r of result.otherExpenses ?? []) {
     items.push(`${otherExpenseTitle(r.kind, r.name)} ${formatMoney(r.amount)} olup, ${fault} ${formatMoney(r.afterFault)},`);
   }
+  if (result.guaranteeRecourse) items.push(...guaranteeRecourseConclusionItems(result.guaranteeRecourse));
 
   const lines: Block[] = [
     bodyParagraph(
@@ -273,7 +278,7 @@ function caregiverDurationText(result: TrafficInjuryCalculationResult): string {
   return "Girilen tarih aralığı";
 }
 
-function caregiverSection(result: TrafficInjuryCalculationResult): Block[] {
+function caregiverSection(result: TrafficInjuryCalculationResult, who = "Davacı"): Block[] {
   const c = result.caregiver;
   if (!c) return [];
   const byMonth = c.durationType === "MONTH";
@@ -338,7 +343,7 @@ function caregiverSection(result: TrafficInjuryCalculationResult): Block[] {
   blocks.push(
     kvTable([
       ["Bakıcı gideri toplamı", formatMoney(c.total)],
-      [`Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`, formatMoney(result.caregiverFaultDeduction)],
+      [`${who} kusur indirimi (${formatPercent(result.injuredFaultRate)})`, formatMoney(result.caregiverFaultDeduction)],
       ["Kusur sonrası bakıcı gideri", formatMoney(result.caregiverAfterFault)],
     ])
   );
@@ -350,7 +355,7 @@ function otherExpenseTitle(kind: "HOSPITAL" | "TRAVEL", name: string): string {
   return name ? `${base} (${name})` : base;
 }
 
-function otherExpensesSection(result: TrafficInjuryCalculationResult): Block[] {
+function otherExpensesSection(result: TrafficInjuryCalculationResult, who = "Davacı"): Block[] {
   const rows = result.otherExpenses ?? [];
   const covered = result.sgkCoveredExpenses ?? [];
   const coveredBlock: Block[] =
@@ -368,7 +373,7 @@ function otherExpensesSection(result: TrafficInjuryCalculationResult): Block[] {
     heading("9-B. Diğer Masraflar"),
     ...coveredBlock,
     dataTable(
-      ["Masraf", "Tutar", `Davacı kusuru (${formatPercent(result.injuredFaultRate)})`, "Kusur sonrası"],
+      ["Masraf", "Tutar", `${who} kusuru (${formatPercent(result.injuredFaultRate)})`, "Kusur sonrası"],
       rows.map((r) => [
         otherExpenseTitle(r.kind, r.name),
         formatMoney(r.amount),
@@ -385,6 +390,38 @@ function otherExpensesSection(result: TrafficInjuryCalculationResult): Block[] {
   ];
 }
 
+/** AGİ eklenen satır varsa gelir bileşeni sütunları; pasif satır varsa dönem sütunu. */
+function incomeCols(rows: TrafficInjuryPeriodRow[]) {
+  const agi = rows.some((r) => (r.incomeDetail?.agi ?? 0) > 0);
+  const coef = agi && rows.some((r) => r.incomeDetail?.coefficient != null);
+  const phase = rows.some((r) => r.phase === "PASSIVE");
+  return { agi, coef, phase };
+}
+type IncomeCols = ReturnType<typeof incomeCols>;
+
+function incomeHead(c: IncomeCols): string[] {
+  return [
+    ...(c.phase ? ["Dönem"] : []),
+    "Gün",
+    ...(c.agi ? ["Net asgari ücret (AGİ hariç)", ...(c.coef ? ["Katsayı"] : []), "AGİ"] : []),
+  ];
+}
+
+function incomeCells(r: TrafficInjuryPeriodRow, c: IncomeCols): string[] {
+  const d = r.incomeDetail;
+  return [
+    ...(c.phase ? [r.phase === "PASSIVE" ? "Pasif" : "Aktif"] : []),
+    String(r.dayCount),
+    ...(c.agi
+      ? [
+          d ? formatMoney(d.minWage) : "—",
+          ...(c.coef ? [d?.coefficient != null ? d.coefficient.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : "—"] : []),
+          d && d.agi > 0 ? formatMoney(d.agi) : "—",
+        ]
+      : []),
+  ];
+}
+
 function tempTable(result: TrafficInjuryCalculationResult): TableBlock {
   const rows = result.temporaryIncapacityPeriods;
   if (rows.length === 0) {
@@ -393,19 +430,21 @@ function tempTable(result: TrafficInjuryCalculationResult): TableBlock {
       [["—", "—", "—", "—", "—", "—", "Dönem yok"]]
     );
   }
+  const c = incomeCols(rows);
+  const head = ["Başlangıç", "Bitiş", ...incomeHead(c), "Aylık net", "Günlük net", "Oran", "Dönem zararı"];
   return dataTable(
-    ["Başlangıç", "Bitiş", "Gün", "Aylık net", "Günlük net", "Oran", "Dönem zararı"],
-    rows.map((r) => tempRowCells(r)),
-    ["", "", "", "", "", "Alt toplam", formatMoney(result.temporaryIncapacityTotal)],
+    head,
+    rows.map((r) => tempRowCells(r, c)),
+    [...head.slice(0, -2).map(() => ""), "Alt toplam", formatMoney(result.temporaryIncapacityTotal)],
     { alignRightFrom: 2, keepTogether: true }
   );
 }
 
-function tempRowCells(r: TrafficInjuryPeriodRow): string[] {
+function tempRowCells(r: TrafficInjuryPeriodRow, c: IncomeCols = incomeCols([])): string[] {
   return [
     formatDateIso(r.startDate),
     formatDateIso(r.endDate),
-    String(r.dayCount),
+    ...incomeCells(r, c),
     formatMoney(r.monthlyNetIncome),
     formatMoney(r.dailyNetIncome),
     formatPercent(r.disabilityRate),
@@ -421,18 +460,20 @@ function processedTable(result: TrafficInjuryCalculationResult): TableBlock {
       [["—", "—", "—", "—", "—", "—", "Dönem yok"]]
     );
   }
+  const c = incomeCols(rows);
+  const head = ["Başlangıç", "Bitiş", ...incomeHead(c), "Aylık net", "Günlük net", "Maluliyet %", "Dönem zararı"];
   return dataTable(
-    ["Başlangıç", "Bitiş", "Gün", "Aylık net", "Günlük net", "Maluliyet %", "Dönem zararı"],
+    head,
     rows.map((r) => [
       formatDateIso(r.startDate),
       formatDateIso(r.endDate),
-      String(r.dayCount),
+      ...incomeCells(r, c),
       formatMoney(r.monthlyNetIncome),
       formatMoney(r.dailyNetIncome),
       formatPercent(r.disabilityRate),
       formatMoney(r.periodDamage),
     ]),
-    ["", "", "", "", "", "Alt toplam", formatMoney(result.processedPermanentTotal)],
+    [...head.slice(0, -2).map(() => ""), "Alt toplam", formatMoney(result.processedPermanentTotal)],
     { alignRightFrom: 2, keepTogether: true }
   );
 }
@@ -573,6 +614,10 @@ export function buildTrafficInjuryReportBlocks(
   draft: TrafficInjuryDraft,
   result: TrafficInjuryCalculationResult
 ): Block[] {
+  // SGK rücuda davacı SGK'dır; kusur oranı dava dışı işçiye aittir.
+  const who =
+    draft.calculationType === "SGK_RECOURSE_INJURY" ? "Dava dışı işçi" : draft.calculationType === "GUARANTEE_RECOURSE_INJURY" ? "Dava dışı zarar gören" : "Davacı";
+  const gr = draft.calculationType === "GUARANTEE_RECOURSE_INJURY";
   const le = result.lifeExpectancy;
   const liabilityLines =
     draft.liability.parties.length > 0
@@ -598,18 +643,23 @@ export function buildTrafficInjuryReportBlocks(
             ["Davacı", "Sosyal Güvenlik Kurumu (SGK)"],
             ["Sigortalı (zarar gören)", plaintiffName(draft)],
           ] as Array<[string, string]>)
-        : ([["Davacı", plaintiffName(draft)]] as Array<[string, string]>)),
+        : gr
+          ? ([
+              ["Davacı", "Güvence Hesabı"],
+              ["Dava dışı zarar gören", plaintiffName(draft)],
+            ] as Array<[string, string]>)
+          : ([["Davacı", plaintiffName(draft)]] as Array<[string, string]>)),
       [
         "Davalılar",
         draft.parties.defendants.length > 0
-          ? draft.parties.defendants.map(defendantDisplayName).join("; ")
+          ? draft.parties.defendants.map((d) => defendantDisplayName(d, draft.calculationType === "GUARANTEE_FUND_INJURY")).join("; ")
           : "—",
       ],
       ["Kaza tarihi", formatDateIso(draft.common.eventDate)],
       ["Hesap tarihi", formatDateIso(draft.common.calculationDate)],
     ]),
 
-    heading(draft.calculationType === "SGK_RECOURSE_INJURY" ? "3. Sigortalı Bilgileri" : "3. Davacı Bilgileri"),
+    heading(draft.calculationType === "SGK_RECOURSE_INJURY" ? "3. Sigortalı Bilgileri" : gr ? "3. Dava Dışı Zarar Gören Bilgileri" : "3. Davacı Bilgileri"),
     kvTable([
       ["Ad soyad", plaintiffName(draft)],
       ["Doğum tarihi", formatDateIso(draft.parties.plaintiff.birthDate)],
@@ -618,11 +668,23 @@ export function buildTrafficInjuryReportBlocks(
         "Kaza tarihindeki tamamlanmış yaş",
         formatAgeYmd(le.ageAtAccident),
       ],
+      ...(draft.parties.plaintiff.gender === "MALE" && draft.military?.status
+        ? [
+            [
+              "Askerlik",
+              draft.military.status === "COMPLETED"
+                ? "Yapmış"
+                : result.militaryPeriod
+                  ? `Yapmamış · askerlik dönemi ${formatDateIso(result.militaryPeriod.startDate)} – ${formatDateIso(result.militaryPeriod.endDate)} (hesap yapılmaz)`
+                  : "Yapmamış",
+            ] as [string, string],
+          ]
+        : []),
     ]),
 
     heading("4. Kusur ve Maluliyet"),
     kvTable([
-      ["Davacı kusur oranı", formatPercent(result.injuredFaultRate)],
+      [`${who} kusur oranı`, formatPercent(result.injuredFaultRate)],
       ["Davalı kusur oranları", liabilityLines],
       ["Dava dışı kusur oranı", formatPercent(draft.liability.externalFaultRatio ?? 0)],
       ["Maluliyet oranı", formatPercent(result.permanentDisabilityRate)],
@@ -665,14 +727,14 @@ export function buildTrafficInjuryReportBlocks(
     heading("9. İşleyecek Dönem Cetveli"),
     futureTable(result),
 
-    ...caregiverSection(result),
-    ...otherExpensesSection(result),
+    ...caregiverSection(result, who),
+    ...otherExpensesSection(result, who),
 
     heading("10. Toplam ve İndirimler"),
     kvTable([
       ["Geçici İG toplamı", formatMoney(result.temporaryIncapacityTotal)],
       [
-        `Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`,
+        `${who} kusur indirimi (${formatPercent(result.injuredFaultRate)})`,
         formatMoney(result.temporaryIncapacityFaultDeduction),
       ],
       ["Kusur sonrası geçici İG", formatMoney(result.temporaryIncapacityAfterFault)],
@@ -693,14 +755,14 @@ export function buildTrafficInjuryReportBlocks(
       ["İşleyecek dönem toplamı", formatMoney(result.futurePermanentTotal)],
       ["Maluliyet toplamı", formatMoney(result.permanentTotal)],
       [
-        `Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`,
+        `${who} kusur indirimi (${formatPercent(result.injuredFaultRate)})`,
         formatMoney(result.permanentFaultDeduction),
       ],
       ["Kusur sonrası maluliyet", formatMoney(result.permanentAfterFault)],
       ...(result.caregiver
         ? ([
             ["Bakıcı gideri toplamı", formatMoney(result.caregiverTotal)],
-            [`Davacı kusur indirimi (${formatPercent(result.injuredFaultRate)})`, formatMoney(result.caregiverFaultDeduction)],
+            [`${who} kusur indirimi (${formatPercent(result.injuredFaultRate)})`, formatMoney(result.caregiverFaultDeduction)],
             ["Kusur sonrası bakıcı gideri", formatMoney(result.caregiverAfterFault)],
           ] as Array<[string, string]>)
         : []),
@@ -756,14 +818,21 @@ export function buildTrafficInjuryReportBlocks(
           ] as Array<[string, string]>)),
     ]),
 
-    heading(
-      draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "GUARANTEE_FUND_INJURY"
-        ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame"
-        : draft.calculationType === "GUARANTEE_FUND_INJURY"
-          ? "11. Güvence Hesabı Ödemeleri / Garame"
-          : "11. ZMTS / Kasko / Garame"
-    ),
-    ...insuranceSection(draft, result),
+    ...(gr
+      ? []
+      : [
+          heading(
+            draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "GUARANTEE_FUND_INJURY"
+              ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame"
+              : draft.calculationType === "GUARANTEE_FUND_INJURY"
+                ? "11. Güvence Hesabı Ödemeleri / Garame"
+                : "11. ZMTS / Kasko / Garame"
+          ),
+          ...insuranceSection(draft, result),
+        ]),
+    ...(result.guaranteeRecourse
+      ? guaranteeRecourseReportBlocks(result.guaranteeRecourse, { headingText: "11. Güvence Hesabının Ödedikleri ve Faiz", death: false })
+      : []),
 
     ...(result.sgkRecourse
       ? sgkRecourseReportBlocks(result.sgkRecourse, {
@@ -772,6 +841,7 @@ export function buildTrafficInjuryReportBlocks(
         })
       : []),
     heading(result.sgkRecourse ? "13. Sonuç" : "12. Sonuç"),
+    ...sgkClaimComparisonBlocks(result.sgkRecourse),
     ...buildConclusionBlocks(draft, result),
     { kind: "paragraph", text: `Rapor oluşturulma: ${formatReportTimestamp()}`, note: true },
     { kind: "paragraph", text: RESPONSIBILITY_NOTE, note: true },
@@ -807,7 +877,7 @@ export function generateTrafficInjuryUdfReport(draft: TrafficInjuryDraft, result
 
 export function trafficInjuryReportFilename(draft: TrafficInjuryDraft, ext: "docx" | "pdf" | "udf" = "docx"): string {
   const base =
-    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : draft.calculationType === "GUARANTEE_FUND_INJURY" ? "guvence-hesabi-yaralanma" : "trafik-yaralanma");
+    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : draft.calculationType === "GUARANTEE_FUND_INJURY" ? "guvence-hesabi-yaralanma" : draft.calculationType === "GUARANTEE_RECOURSE_INJURY" ? "guvence-rucu-yaralanma" : "trafik-yaralanma");
   const safe = base.replace(/[^\w\u00C0-\u024F.-]+/gu, "-").replace(/-+/g, "-");
   const date = draft.common.calculationDate || new Date().toISOString().slice(0, 10);
   return `aktüerya-${safe}-${date}.${ext}`;

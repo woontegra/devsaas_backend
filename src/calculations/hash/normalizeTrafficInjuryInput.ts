@@ -96,6 +96,12 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
       gender: draft.parties.plaintiff.gender || null,
     },
     passivePhaseAge: draft.passivePhaseAge ?? null,
+    // Askerlik yalnız seçildiyse eklenir; eski kayıtların özeti değişmez.
+    ...(draft.military?.status === "NOT_COMPLETED"
+      ? { military: { status: "NOT_COMPLETED", durationMonths: draft.military.durationMonths === 6 ? 6 : 12, gapYears: draft.military.gapYears === 2 ? 2 : 1 } }
+      : draft.military?.status === "COMPLETED"
+        ? { military: { status: "COMPLETED" } }
+        : {}),
     disability: {
       permanentDisabilityRate: normalizeRate(draft.disability.permanentDisabilityRate),
       disabilityStartDate: normalizeDate(draft.disability.disabilityStartDate),

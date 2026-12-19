@@ -77,6 +77,8 @@ export function isSupportedTrialFingerprintType(type: string): type is Calculati
     type === "SGK_RECOURSE_INJURY" ||
     type === "SGK_RECOURSE_DEATH" ||
     type === "GUARANTEE_FUND_INJURY" ||
-    type === "GUARANTEE_FUND_DEATH"
+    type === "GUARANTEE_FUND_DEATH" ||
+    type === "GUARANTEE_RECOURSE_INJURY" ||
+    type === "GUARANTEE_RECOURSE_DEATH"
   );
 }

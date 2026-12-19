@@ -7,7 +7,7 @@ export const SGK_RECOURSE_INCREASE_RATE = 1.05;
 
 /** Hesap türüne göre artış/iskonto oranı (SGK rücu %5, diğerleri %10). */
 export function increaseRateFor(calculationType: string | undefined): number {
-  return calculationType === "SGK_RECOURSE_INJURY" ? SGK_RECOURSE_INCREASE_RATE : WAGE_INCREASE_RATE;
+  return calculationType === "SGK_RECOURSE_INJURY" || calculationType === "SGK_RECOURSE_DEATH" ? SGK_RECOURSE_INCREASE_RATE : WAGE_INCREASE_RATE;
 }
 
 export function knRawForPeriod(periodIndex: number, rate: number = WAGE_INCREASE_RATE): number {

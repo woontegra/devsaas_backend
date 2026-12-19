@@ -1,6 +1,7 @@
 import type { TrafficInjuryDraft } from "../types.js";
 import { resolvePsdRule, resolveSocialAidRule, sgkDeduction } from "../psdRule.js";
 import { calculateSgkRecourse } from "../sgkRecourse.js";
+import { calculateGuaranteeRecourse } from "../guaranteeRecourse.js";
 import { isWorkCalculationType } from "../types.js";
 import { applyFault } from "./applyFault.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
@@ -13,6 +14,7 @@ import { resolveIncome } from "./resolveIncome.js";
 import { resolveLifeExpectancy } from "./resolveLifeExpectancy.js";
 import { calculateInsuranceDeductions } from "./calculateInsuranceDeductions.js";
 import { calculateCaregiver } from "./calculateCaregiver.js";
+import { excludeRangeFromFutureSegments, resolveInjuryMilitaryRange } from "./injuryMilitary.js";
 import { roundMoney } from "./money.js";
 import { increaseRateFor } from "./knFormat.js";
 import type { OtherExpenseRow, TrafficInjuryCalculationResult } from "./types.js";
@@ -26,12 +28,18 @@ function sumPsd(documents: TrafficInjuryDraft["capitalValueDocuments"]): number 
 
 export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjuryCalculationResult {
   // Güvence Hesabı dosyalarında kasko şirketi yoktur; eski kayıtlarda kalmış kasko ödemesi hesaba girmez.
-  const draft: TrafficInjuryDraft = input.calculationType === "GUARANTEE_FUND_INJURY" ? { ...input, cascoPayments: [] } : input;
+  // Güvence Hesabı rücu dosyalarında sigorta şirketi yoktur; sigorta ödemeleri hesaba girmez.
+  const draft: TrafficInjuryDraft =
+    input.calculationType === "GUARANTEE_FUND_INJURY"
+      ? { ...input, cascoPayments: [] }
+      : input.calculationType === "GUARANTEE_RECOURSE_INJURY"
+        ? { ...input, zmtsPayments: [], cascoPayments: [], workInsurerPayments: [] }
+        : input;
   assertDisabilityStartDateForCalculation(draft);
   const warnings: string[] = [];
 
-  const income = resolveIncome(draft, warnings);
   const life = resolveLifeExpectancy(draft);
+  const income = resolveIncome(draft, warnings, life.passivePhaseStartDate);
   const processedWindow = buildProcessedWindow(draft);
 
   const temp = calculateTemporaryIncapacity(draft, processedWindow, income);
@@ -42,10 +50,11 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
     ? computeEffectiveTemporaryRange(draft.temporaryIncapacityPeriods)
     : null;
 
-  const futureSegments = buildFuturePeriods(
-    draft.common.calculationDate,
-    life.probableLifeEndDate,
-    life.passivePhaseStartDate
+  // Askerliğini yapmamış erkekte askerlik dönemi sürekli iş göremezlik hesabından çıkarılır.
+  const militaryPeriod = resolveInjuryMilitaryRange(draft);
+  const futureSegments = excludeRangeFromFutureSegments(
+    buildFuturePeriods(draft.common.calculationDate, life.probableLifeEndDate, life.passivePhaseStartDate),
+    militaryPeriod
   );
   const disabilityRate = draft.disability.permanentDisabilityRate ?? 0;
   const future = calculateFuturePermanent(futureSegments, income, disabilityRate, increaseRateFor(draft.calculationType));
@@ -164,6 +173,32 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
           warnings
         )
       : undefined;
+  // Güvence Hesabı rücu: zarar görenin hesaplanan zararı, Güvence Hesabının ödemelerinin üst sınırıdır.
+  const guaranteeRecourse =
+    draft.calculationType === "GUARANTEE_RECOURSE_INJURY"
+      ? calculateGuaranteeRecourse(
+          draft.guaranteeRecourse,
+          {
+            death: false,
+            eventDate: draft.common.eventDate,
+            calculationDate: draft.common.calculationDate,
+            defendants: ruleParams.parties.map((p) => ({ name: p.name, faultRate: p.faultRate ?? 0 })),
+            targets: [
+              {
+                key: "BODILY",
+                label: "Kalıcı ve geçici iş göremezlik zararı",
+                loss: roundMoney(permanentAfterPSD + temporaryIncapacityAfterSocialAid),
+              },
+              {
+                key: "HEALTH",
+                label: "Bakıcı gideri, tedavi ve diğer masraflar",
+                loss: roundMoney(caregiverFault.totalAfterFault + otherExpensesAfterFault),
+              },
+            ],
+          },
+          warnings
+        )
+      : undefined;
   const permanentAfterInsurance = insurance.finalCompensationAfterInsurance;
   const otherAfterDeductions = roundMoney(
     temporaryIncapacityAfterSocialAid + caregiverFault.totalAfterFault + otherExpensesAfterFault
@@ -192,6 +227,7 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
     processedPeriods,
     temporaryIncapacityPeriods: temp.rows,
     futurePeriods: future.rows,
+    militaryPeriod,
     temporaryIncapacityTotal,
     processedPermanentTotal,
     futurePermanentTotal,
@@ -250,6 +286,7 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
     temporaryIncapacityGapIgnored: gapIgnored,
     temporaryIncapacityEffectiveRange,
     ...(sgkRecourse ? { sgkRecourse } : {}),
+    ...(guaranteeRecourse ? { guaranteeRecourse } : {}),
     warnings,
   };
 }

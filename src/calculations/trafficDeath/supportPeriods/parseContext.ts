@@ -6,6 +6,7 @@ import {
   DECEASED_KEY,
   PROBABLE_CHILD_1_KEY,
   PROBABLE_CHILD_2_KEY,
+  probableChildLabel,
   PROBABLE_SPOUSE_KEY,
 } from "./config.js";
 import type { ParsedSupportContext, ProbableFamilyPlan } from "./types.js";
@@ -54,11 +55,7 @@ export function resolveRearingEndDate(
     const d = educationEndDate?.trim() ?? "";
     return isValidIsoDateOnly(d) ? d : null;
   }
-  // Mezun / öğrenim görmüyor: girilen öğrenim bitiş tarihi; yoksa (eski kayıt) 18 yaş.
-  if (education === "graduate" || education === "not_in_education") {
-    const d = educationEndDate?.trim() ?? "";
-    if (isValidIsoDateOnly(d)) return d;
-  }
+  // Mezun / öğrenim görmüyor: öğrenimi devam etmediği için tarih sorulmaz; 18 yaş.
   const age = resolveRearingEndAge(education);
   return age != null ? addYearsToIso(birthDate, age) : null;
 }
@@ -110,9 +107,12 @@ function realChildCountInDraft(draft: TrafficDeathDraft): number {
  * - Evli, 1 çocuklu (seçimlik): ölümden 2 yıl sonra farazi 2. çocuk.
  * - Dul, çocuksuz: ölümden 2 yıl sonra yeniden evlenme + 1 veya 2 farazi çocuk (seçim).
  * - Dul, 1 çocuklu (seçimlik): yeniden evlenme + farazi 2. çocuk.
+ * - Dul, 2+ çocuklu (seçimlik): yeniden evlenme; farazi çocuk eklenmez.
  */
 export function resolveProbableFamilyPlan(draft: TrafficDeathDraft): ProbableFamilyPlan | null {
   const family = draft.deceasedFamilyInfo;
+  // Kullanıcı farazi aile kurallarını kapattıysa yalnızca girilen kişilerle hesap yapılır.
+  if (family?.probableFamilyDisabled === true) return null;
   const childCount = realChildCountInDraft(draft);
   const married = hasRealSpouseInDraft(draft) || family?.maritalStatus === "MARRIED";
   const widowed = !married && family?.maritalStatus === "DIVORCED";
@@ -137,6 +137,9 @@ export function resolveProbableFamilyPlan(draft: TrafficDeathDraft): ProbableFam
     }
     if (childCount === 1 && extra) {
       return { mode: "FROM_DEATH", marriage: true, childKeys: [PROBABLE_CHILD_2_KEY] };
+    }
+    if (childCount >= 2 && family?.widowRemarriage === true) {
+      return { mode: "FROM_DEATH", marriage: true, childKeys: [] };
     }
     return null;
   }
@@ -290,7 +293,9 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
       hasRealSpouse,
       generateProbableFamily,
       probableFamily,
-      probableSpouseAfterExit: draft.deceasedFamilyInfo?.probableSpouseAfterExit === true,
+      probableSpouseAfterExit:
+        draft.deceasedFamilyInfo?.probableSpouseAfterExit === true && draft.deceasedFamilyInfo?.probableFamilyDisabled !== true,
+      probableSpouseAfterExitChildCount: Math.max(0, Math.min(2, draft.deceasedFamilyInfo?.probableSpouseAfterExitChildCount ?? 0)),
       militaryStartDate,
       militaryEndExclusive,
       militaryDurationMonths,
@@ -319,7 +324,11 @@ export function buildFactorRegistry(ctx: ParsedSupportContext): Map<string, { ki
   if (ctx.realMother) map.set(ctx.realMother.key, { kind: "REAL_MOTHER", label: "ANNE" });
   if (ctx.realFather) map.set(ctx.realFather.key, { kind: "REAL_FATHER", label: "BABA" });
   const plan = ctx.probableFamily;
-  if (spouseReplacement(ctx)) map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
+  const replacement = spouseReplacement(ctx);
+  if (replacement) {
+    map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
+    for (const key of replacement.extraKeys) map.set(key, { kind: "PROBABLE_CHILD", label: probableChildLabel(key) });
+  }
   if (plan) {
     if (plan.marriage) map.set(PROBABLE_SPOUSE_KEY, { kind: "PROBABLE_SPOUSE", label: "MUHTEMEL EŞ" });
     if (plan.childKeys.includes(PROBABLE_CHILD_1_KEY)) {

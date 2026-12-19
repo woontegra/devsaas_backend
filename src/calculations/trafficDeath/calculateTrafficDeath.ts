@@ -2,6 +2,7 @@ import type { TrafficDeathDraft } from "../types.js";
 import { applyFault } from "../trafficInjury/applyFault.js";
 import { resolvePsdRule, sgkDeduction, type PsdRuleResult } from "../psdRule.js";
 import { calculateSgkRecourse } from "../sgkRecourse.js";
+import { calculateGuaranteeRecourse } from "../guaranteeRecourse.js";
 import { isWorkCalculationType } from "../types.js";
 import { accrueClaimantLegalPayment } from "../trafficInjury/calculateInsuranceDeductions.js";
 import type { InsurancePaymentRecord } from "../types.js";
@@ -13,17 +14,19 @@ import {
   addYearsToIso,
   compareIso,
   minIso,
-  splitByMinWagePeriods,
+  minWageBoundaryDates,
+  splitRangeByBoundaries,
   type DateRange,
 } from "../trafficInjury/dateUtils.js";
-import { discountRawForKn, knRawForPeriod } from "../trafficInjury/knFormat.js";
+import { discountRawForKn, increaseRateFor, knRawForPeriod } from "../trafficInjury/knFormat.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
 import { calculateTrafficDeathSupportPeriods } from "./supportPeriods/calculateSupportPeriods.js";
 import type { ShareEntry, SupportPeriod } from "./supportPeriods/types.js";
 import { resolveMarriageProbability } from "./marriageProbability.js";
 import { resolveDeathIncome } from "./resolveDeathIncome.js";
+import { incomeDetailOf } from "../incomeCore.js";
 import { sumDeathExpenses } from "./deathExpenses.js";
-import { computeGarameResponsibilityShares } from "./garameResponsibilityShares.js";
+import { computeGarameResponsibilityShares, garameBase } from "./garameResponsibilityShares.js";
 import { calculateEducationExpenseDeduction } from "./educationExpenseDeduction.js";
 import type {
   ClaimantUpdatedPaymentDetail,
@@ -336,8 +339,15 @@ function accumulateClaimant(
  */
 export function calculateTrafficDeath(input: TrafficDeathDraft): TrafficDeathCalculationResult {
   // Güvence Hesabı dosyalarında kasko şirketi yoktur; eski kayıtlarda kalmış kasko ödemesi hesaba girmez.
-  const draft: TrafficDeathDraft = input.calculationType === "GUARANTEE_FUND_DEATH" ? { ...input, cascoPayments: [] } : input;
+  // Güvence Hesabı rücu dosyalarında sigorta şirketi yoktur; bütün hak sahipleri dava dışıdır ve hesapta kalır.
+  const draft: TrafficDeathDraft =
+    input.calculationType === "GUARANTEE_FUND_DEATH"
+      ? { ...input, cascoPayments: [] }
+      : input.calculationType === "GUARANTEE_RECOURSE_DEATH"
+        ? { ...input, zmtsPayments: [], cascoPayments: [], workInsurerPayments: [], zmtsGarame: undefined, cascoGarame: undefined, workGarame: undefined }
+        : input;
   const withAll = calculateTrafficDeathPass(draft, true);
+  if (draft.calculationType === "GUARANTEE_RECOURSE_DEATH") return withAll;
   const shares = withAll.garameResponsibilityShares;
   if (shares?.zmts || shares?.casco || shares?.work) return withAll;
   const hasOutOfCase = (withAll.claimantLosses ?? []).some((c) => c.claimantStatus === "OUT_OF_CASE");
@@ -351,13 +361,13 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     throw new Error(support.errors.join(" · ") || "Destek dönemleri hesaplanamadı.");
   }
 
-  const income = resolveDeathIncome(draft, warnings);
-  // Pasif dönem: yalnız cetvelde ayrı gösterim için (hesap değişmez).
+  // Pasif dönem: bu tarihten sonra gelir, seçilen gelir türünden bağımsız olarak net asgari ücrettir.
   const passivePhaseAge =
     typeof draft.passivePhaseAge === "number" && Number.isFinite(draft.passivePhaseAge)
       ? draft.passivePhaseAge
       : suggestedPassivePhaseAge(draft.calculationType, draft.deceased.gender);
   const passivePhaseStartDate = draft.deceased.birthDate ? addYearsToIso(draft.deceased.birthDate, passivePhaseAge) : null;
+  const income = resolveDeathIncome(draft, warnings, passivePhaseStartDate);
   const calcDate = draft.common.calculationDate;
   const columnKeys = support.columnKeys;
   const processedRows: TrafficDeathProcessedClaimantRow[] = [];
@@ -373,10 +383,12 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
 
     if (period.periodType === "PAST") {
       const range: DateRange = { startDate: period.startDate, endDate: period.endDate };
-      for (const wageSeg of splitByMinWagePeriods(range)) {
+      const cuts = [...minWageBoundaryDates(range.startDate, range.endDate), ...income.extraBoundaries(range.startDate, range.endDate)];
+      for (const wageSeg of splitRangeByBoundaries(range, cuts)) {
         const dayCount = actuarialDays360Inclusive(wageSeg.startDate, wageSeg.endDate);
         if (dayCount <= 0) continue;
-        const monthlyNetIncome = income.getMonthlyNetForDate(wageSeg.startDate);
+        const inc = income.breakdownForDate(wageSeg.startDate);
+        const monthlyNetIncome = inc.monthly;
         const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
         const periodIncome = roundMoney(dailyNetIncome * dayCount);
 
@@ -399,6 +411,8 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
             supportRate: share.percentage,
             periodDamage,
             periodKind: "processed_support",
+            ...(passivePhaseStartDate ? { phase: inc.passive ? ("PASSIVE" as const) : ("ACTIVE" as const) } : {}),
+            incomeDetail: incomeDetailOf(inc),
           });
           accumulateClaimant(lossMap, {
             claimantId,
@@ -415,9 +429,11 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
       const dayCount = actuarialDays360Inclusive(knSeg.startDate, knSeg.endDate);
       if (dayCount <= 0) continue;
 
-      const monthlyNetIncome = income.monthlyNetAtCalculation;
-      const dailyNetIncome = income.dailyNetAtCalculation;
-      const knRaw = knRawForPeriod(knSeg.periodIndex);
+      // Pasif dönemde gelir, hesap tarihindeki net asgari ücrettir.
+      const inc = income.breakdownForDate(calcDate, knSeg.phase === "PASSIVE" ? "PASSIVE" : "ACTIVE");
+      const monthlyNetIncome = inc.monthly;
+      const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
+      const knRaw = knRawForPeriod(knSeg.periodIndex, increaseRateFor(draft.calculationType));
       const discountRaw = discountRawForKn(knRaw);
       const increasedIncome = roundMoney(dailyNetIncome * dayCount * knRaw);
       const discountedIncome = roundMoney(increasedIncome / knRaw);
@@ -445,6 +461,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
           periodKind: "future_support",
           periodIndex: knSeg.periodIndex,
           ...(knSeg.phase ? { phase: knSeg.phase } : {}),
+          incomeDetail: incomeDetailOf(inc),
         });
         accumulateClaimant(lossMap, {
           claimantId,
@@ -656,6 +673,28 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
         )
       : undefined;
 
+  // Güvence Hesabı rücu: her hak sahibine yapılan ödeme o hak sahibinin hesaplanan zararıyla,
+  // gider ödemeleri kusur sonrası ölüm öncesi tedavi ve cenaze giderleriyle sınırlıdır.
+  const guaranteeRecourse =
+    draft.calculationType === "GUARANTEE_RECOURSE_DEATH"
+      ? calculateGuaranteeRecourse(
+          draft.guaranteeRecourse,
+          {
+            death: true,
+            eventDate: draft.common.eventDate,
+            calculationDate: draft.common.calculationDate,
+            defendants: (draft.responsibleParties ?? []).map((p) => ({ name: RESPONSIBLE_LABEL[p.type] ?? p.type, faultRate: p.faultRatio ?? 0 })),
+            targets: [
+              ...claimantLosses
+                .filter((c) => c.claimantStatus !== "SYNTHETIC")
+                .map((c) => ({ key: c.claimantId, label: `${c.claimantName}${c.relationLabel ? ` (${c.relationLabel})` : ""}`, loss: garameBase(c) })),
+              { key: "EXPENSES", label: "Ölüm öncesi tedavi ve cenaze giderleri", loss: roundMoney(deathExpenses.total) },
+            ],
+          },
+          warnings
+        )
+      : undefined;
+
   return {
     calculationType: "TRAFFIC_DEATH",
     resolvedIncome: {
@@ -670,6 +709,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     personLives: support.personLives,
     passivePhaseAge,
     passivePhaseStartDate,
+    increaseRatePercent: Math.round((increaseRateFor(draft.calculationType) - 1) * 100),
     shareRatioPeriods: support.shareRatioPeriods,
     columnKeys: support.columnKeys,
     supportPeriods: support.periods,
@@ -695,6 +735,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     educationExpenseDeduction: educationExpenseDeduction ?? undefined,
     ...paymentCards,
     ...(sgkRecourse ? { sgkRecourse } : {}),
+    ...(guaranteeRecourse ? { guaranteeRecourse } : {}),
     warnings: [...warnings, ...support.warnings],
   };
 }

@@ -2,7 +2,10 @@ import { addDaysIso, addYearsToIso, compareIso } from "../../trafficInjury/dateU
 import {
   DECEASED_KEY,
   PROBABLE_CHILD_1_KEY,
+  PROBABLE_CHILD_R1_KEY,
+  PROBABLE_CHILD_R2_KEY,
   PROBABLE_SPOUSE_KEY,
+  probableChildLabel,
   SUPPORT_PERIOD_ASSUMPTIONS,
 } from "./config.js";
 import { childSupportExitDate } from "./childSupportDates.js";
@@ -154,7 +157,7 @@ function baseProbableFamilySchedule(ctx: ParsedSupportContext): {
  */
 export function spouseReplacement(
   ctx: ParsedSupportContext
-): { exitDate: string; marriageDate: string; births: Map<string, string> } | null {
+): { exitDate: string; marriageDate: string; births: Map<string, string>; extraKeys: string[] } | null {
   const sp = ctx.realSpouse;
   if (!sp?.effectiveSupportEndDate) return null;
   const lifeEnd = ctx.deceasedProbableLifeEndDate;
@@ -170,9 +173,12 @@ export function spouseReplacement(
   const pending = (schedule?.children ?? []).filter((c) => compareIso(c.birthDate, exitDate) >= 0);
   if (pending.length === 0 && !ctx.probableSpouseAfterExit) return null;
 
+  // Seçimlik: yeni evlilikten istenen sayıda farazi çocuk (bekleyen farazi çocuklar dahil).
+  const wanted = ctx.probableSpouseAfterExit ? ctx.probableSpouseAfterExitChildCount : 0;
+  const extraKeys = [PROBABLE_CHILD_R1_KEY, PROBABLE_CHILD_R2_KEY].slice(0, Math.max(0, wanted - pending.length));
   const births = new Map<string, string>();
   let prev: string | null = null;
-  for (const c of pending) {
+  for (const c of [...pending, ...extraKeys.map((key) => ({ key }))]) {
     const birth: string | null =
       prev == null
         ? addYearsToIso(marriageDate, firstProbableChildAfterMarriageYears)
@@ -181,13 +187,22 @@ export function spouseReplacement(
     births.set(c.key, birth);
     prev = birth;
   }
-  return { exitDate, marriageDate, births };
+  return { exitDate, marriageDate, births, extraKeys };
 }
 
 function collectProbableFamilyEndDates(ctx: ParsedSupportContext): string[] {
   const dates: string[] = [];
   const replacement = spouseReplacement(ctx);
-  if (replacement) dates.push(replacement.marriageDate);
+  if (replacement) {
+    dates.push(replacement.marriageDate);
+    for (const key of replacement.extraKeys) {
+      const birth = replacement.births.get(key);
+      if (!birth) continue;
+      dates.push(birth);
+      const exit = childSupportExitDate(birth, key === PROBABLE_CHILD_R1_KEY ? "female" : "male", true);
+      if (exit) dates.push(exit);
+    }
+  }
   const schedule = probableFamilySchedule(ctx);
   if (!schedule) return dates;
   dates.push(...schedule.preDates);
@@ -234,6 +249,19 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
       kind: "PROBABLE_MARRIAGE",
       factorKey: PROBABLE_SPOUSE_KEY,
     });
+    for (const key of replacement.extraKeys) {
+      const birth = replacement.births.get(key);
+      if (!birth || (ctx.deceasedProbableLifeEndDate && compareIso(birth, ctx.deceasedProbableLifeEndDate) > 0)) continue;
+      events.push({ date: birth, kind: "PROBABLE_CHILD_BIRTH", factorKey: key });
+      const exit = childSupportExitDate(birth, key === PROBABLE_CHILD_R1_KEY ? "female" : "male", true);
+      if (exit) {
+        events.push({
+          date: exclusiveExitBoundary(exit, ctx.deceasedProbableLifeEndDate),
+          kind: "PROBABLE_CHILD_EXIT",
+          factorKey: key,
+        });
+      }
+    }
   }
 
   const schedule = probableFamilySchedule(ctx);
@@ -514,7 +542,7 @@ export function stateToFactors(state: ActiveState, _ctx: ParsedSupportContext) {
     factors.push({
       key: id,
       kind: "PROBABLE_CHILD" as const,
-      label: id === PROBABLE_CHILD_1_KEY ? "FARAZİ ÇOCUK 1" : "FARAZİ ÇOCUK 2",
+      label: probableChildLabel(id),
       units: units.child,
     });
   }

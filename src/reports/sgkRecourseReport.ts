@@ -12,6 +12,18 @@ function table(columns: string[], rows: string[][], weights: number[]): TableBlo
   return { kind: "table", grid: { columns, rows }, alignRightFrom: 1, weights, keepTogether: rows.length <= 14 };
 }
 
+/** Sonuç bölümü: SGK'nın talep ettiği tutar ile hesaplanan tutar kalem kalem yan yana (yalnız talep girildiyse). */
+export function sgkClaimComparisonBlocks(result: SgkRecourseResult | undefined): ReportBlock[] {
+  if (!result || !result.categories.some((c) => (c.claimedAmount ?? 0) > 0)) return [];
+  return [
+    table(
+      ["Kalem", "SGK'nın talep ettiği", "Hesaplanan (faiz hariç)"],
+      result.categories.map((c) => [c.label, c.claimedAmount != null ? formatMoney(c.claimedAmount) : "—", formatMoney(c.calculatedAmount)]),
+      [2, 1.3, 1.3]
+    ),
+  ];
+}
+
 export function sgkRecourseReportBlocks(
   result: SgkRecourseResult,
   opts: { headingText: string; ceilingLabel: string }

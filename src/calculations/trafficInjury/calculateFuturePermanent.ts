@@ -1,6 +1,7 @@
 import { actuarialDays360Inclusive } from "./dayCount360.js";
 import { discountRawForKn, knRawForPeriod } from "./knFormat.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
+import { incomeDetailOf } from "../incomeCore.js";
 import type { ResolvedIncome } from "./resolveIncome.js";
 import type { FuturePeriodSegment, TrafficInjuryPeriodRow } from "./types.js";
 
@@ -10,11 +11,13 @@ export function calculateFuturePermanent(
   disabilityRate: number,
   increaseRate?: number
 ): { rows: TrafficInjuryPeriodRow[]; total: number } {
-  const monthlyNetIncome = income.monthlyNetAtCalculation;
-  const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
   const rows: TrafficInjuryPeriodRow[] = [];
 
   for (const seg of segments) {
+    // Pasif dönemde gelir, hesap tarihindeki net asgari ücrettir.
+    const inc = income.breakdownForDate(income.calcDate, seg.phase === "PASSIVE" ? "PASSIVE" : "ACTIVE");
+    const monthlyNetIncome = inc.monthly;
+    const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
     const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
     if (dayCount <= 0) continue;
 
@@ -38,6 +41,7 @@ export function calculateFuturePermanent(
       periodDamage,
       periodKind: "future_permanent",
       phase: seg.phase,
+      incomeDetail: incomeDetailOf(inc),
     });
   }
 

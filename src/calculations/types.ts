@@ -18,7 +18,11 @@ export type CalculationType =
   /** Güvence Hesabına açılan dava (yaralanma): trafik kazası yaralanma ile aynı yapıdadır. */
   | "GUARANTEE_FUND_INJURY"
   /** Güvence Hesabına açılan dava (ölüm): trafik kazası ölüm ile aynı yapıdadır. */
-  | "GUARANTEE_FUND_DEATH";
+  | "GUARANTEE_FUND_DEATH"
+  /** Güvence Hesabı rücu (yaralanma): trafik yaralanma hesabı + Güvence Hesabının ödedikleri ve rücu. */
+  | "GUARANTEE_RECOURSE_INJURY"
+  /** Güvence Hesabı rücu (ölüm): trafik ölüm hesabı + Güvence Hesabının ödedikleri ve rücu. */
+  | "GUARANTEE_RECOURSE_DEATH";
 
 export type Gender = "male" | "female";
 export type IncomeAmountKind = "gross" | "net";
@@ -224,6 +228,11 @@ export interface AccidentIncomeBlock {
   coefficientKnownWage?: number | null;
   /** Katsayı modu: kullanıcının girdiği net asgari ücret */
   coefficientMinWage?: number | null;
+  /**
+   * AGİ için kaza tarihindeki aile durumu (31.12.2021 ve öncesi dönemler).
+   * Seçilmezse bekâr AGİ'si dahil net asgari ücret kullanılır.
+   */
+  agiFamily?: { maritalStatus: "SINGLE" | "MARRIED_SPOUSE_WORKING" | "MARRIED_SPOUSE_NOT_WORKING"; childCount: number } | null;
 }
 
 export interface CaregiverExpenseRow {
@@ -291,6 +300,8 @@ export interface Beneficiary {
   claimsSupport?: boolean;
   remarried?: boolean;
   remarriageDate?: string | null;
+  /** Kazadan sonra vefat ettiyse vefat tarihi: kişi bu tarihte paydan çıkar. */
+  deathDate?: string | null;
   /** Çocuk: öğrenim durumu (destek yaş sınırı önerisi için). */
   childEducationLevel?: DeceasedChildEducationLevel | null;
   /** Çocuk: destek yaş sınırı. Yoksa öneri: yükseköğrenim 25, erkek 18, kız 22. */
@@ -390,6 +401,8 @@ export interface SgkRecourseCategory {
   interest?: SgkInterestSettings;
   /** Tedavi gideri: kaza iş kazası değil (normal trafik kazası) — SGK kural olarak geri isteyemez */
   notWorkAccident?: boolean;
+  /** SGK'nın dava ile bu kalem için talep ettiği tutar (isteğe bağlı; yalnız sonuçta yan yana gösterilir) */
+  claimedAmount?: number | null;
 }
 
 export interface SgkRecourseBlock {
@@ -497,8 +510,9 @@ export interface TrafficInjuryDraft extends DraftBase {
   psdSettings?: PsdSettings;
   /** SGK rücu: SGK'nın ödedikleri ve faizi */
   sgkRecourse?: SgkRecourseBlock;
+  guaranteeRecourse?: import("./guaranteeRecourse.js").GuaranteeRecourseBlock;
   /** İş kazası yaralanma da aynı yapıyı ve aynı hesap motorunu kullanır. */
-  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY" | "GUARANTEE_FUND_INJURY";
+  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY" | "GUARANTEE_FUND_INJURY" | "GUARANTEE_RECOURSE_INJURY";
   parties: TrafficInjuryParties;
   liability: LiabilityBlock;
   disability: DisabilityBlock;
@@ -524,6 +538,14 @@ export interface TrafficInjuryDraft extends DraftBase {
   cascoPayments: InsurancePaymentRecord[];
   /** İş kazası sigortası ödemeleri (yalnız iş kazası dosyaları). Eski kayıtlarda yoktur. */
   workInsurerPayments?: InsurancePaymentRecord[];
+  /** Askerlik (yalnız erkek). Yapmamışsa askerlik dönemi sürekli iş göremezlik hesabından çıkarılır. Eski kayıtlarda yoktur. */
+  military?: InjuryMilitaryBlock;
+}
+
+export interface InjuryMilitaryBlock {
+  status: "COMPLETED" | "NOT_COMPLETED" | null;
+  durationMonths?: 6 | 12 | null;
+  gapYears?: 1 | 2 | null;
 }
 
 export type DeceasedEmploymentStatus = "WORKING" | "NOT_WORKING" | null;
@@ -569,6 +591,12 @@ export interface DeceasedFamilyInfo {
   probableExtraChild?: boolean;
   /** Dul, çocuksuz müteveffa: yeniden evlenme + kaç farazi çocuk. Yoksa 2. */
   widowProbableChildCount?: 1 | 2;
+  /** Dul, 2+ çocuklu: yeniden evlenme (ölümden 2 yıl sonra muhtemel eş), farazi çocuk eklenmez (seçimlik). */
+  widowRemarriage?: boolean;
+  /** Kullanıcı farazi aile kurallarını kapattı: muhtemel eş / farazi çocuk eklenmez. */
+  probableFamilyDisabled?: boolean;
+  /** Eş çıkınca (yeniden evlenme/vefat) muhtemel eşle birlikte kaç farazi çocuk (0: yalnız eş). */
+  probableSpouseAfterExitChildCount?: 0 | 1 | 2;
   /**
    * Eş (yeniden evlenme veya vefat ile) destekten çıktığında, doğacak farazi çocuk kalmamışsa da
    * müteveffanın eşin çıkışından 2 yıl sonra yeniden evleneceği kabul edilsin mi (seçimlik).
@@ -599,8 +627,11 @@ export interface TrafficDeathDraft extends DraftBase {
   psdSettings?: PsdSettings;
   /** SGK rücu: SGK'nın ödedikleri ve faizi */
   sgkRecourse?: SgkRecourseBlock;
+  guaranteeRecourse?: import("./guaranteeRecourse.js").GuaranteeRecourseBlock;
   /** İş kazası ölüm de aynı yapıyı ve aynı hesap motorunu kullanır. */
-  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH" | "GUARANTEE_FUND_DEATH";
+  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH" | "GUARANTEE_FUND_DEATH" | "GUARANTEE_RECOURSE_DEATH";
+  /** Pay hesabı: PAY (varsayılan) tablodaki kesirle aynen; PERCENT yuvarlanmış yüzde ile. */
+  shareMethod?: "PAY" | "PERCENT";
   employmentStatus: DeceasedEmploymentStatus;
   deceased: DeceasedPerson;
   deceasedFamilyInfo?: DeceasedFamilyInfo;
@@ -678,11 +709,15 @@ export interface WorkDeathDraft extends DraftBase {
 export type CalculationDraft = TrafficInjuryDraft | TrafficDeathDraft;
 
 export function isInjuryDraft(d: { calculationType?: unknown }): d is TrafficInjuryDraft {
-  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY" || d.calculationType === "SGK_RECOURSE_INJURY" || d.calculationType === "GUARANTEE_FUND_INJURY";
+  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY" || d.calculationType === "SGK_RECOURSE_INJURY" || d.calculationType === "GUARANTEE_FUND_INJURY" || d.calculationType === "GUARANTEE_RECOURSE_INJURY";
 }
 
 export function isDeathDraft(d: { calculationType?: unknown }): d is TrafficDeathDraft {
-  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH" || d.calculationType === "SGK_RECOURSE_DEATH" || d.calculationType === "GUARANTEE_FUND_DEATH";
+  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH" || d.calculationType === "SGK_RECOURSE_DEATH" || d.calculationType === "GUARANTEE_FUND_DEATH" || d.calculationType === "GUARANTEE_RECOURSE_DEATH";
+}
+
+export function isGuaranteeRecourseType(t: unknown): boolean {
+  return t === "GUARANTEE_RECOURSE_INJURY" || t === "GUARANTEE_RECOURSE_DEATH";
 }
 
 export function isWorkCalculationType(t: unknown): boolean {

@@ -34,6 +34,7 @@ import {
 } from "./trafficDeathFaultRates.js";
 import { getNetMinWageForDate } from "../data/netMinWage.js";
 import { validateSgkRecourseBlock } from "./sgkRecourse.js";
+import { validateGuaranteeRecourseBlock } from "./guaranteeRecourse.js";
 import { docsNeedingFault, validateCapitalValueDocuments, validateInsurancePayments, validatePsdSettings } from "./validateTrafficInjury.js";
 
 const RESPONSIBLE_NAME: Record<string, string> = {
@@ -250,7 +251,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  if (!isObject(input) || (input.calculationType !== "TRAFFIC_DEATH" && input.calculationType !== "WORK_DEATH" && input.calculationType !== "SGK_RECOURSE_DEATH" && input.calculationType !== "GUARANTEE_FUND_DEATH")) {
+  if (!isObject(input) || (input.calculationType !== "TRAFFIC_DEATH" && input.calculationType !== "WORK_DEATH" && input.calculationType !== "SGK_RECOURSE_DEATH" && input.calculationType !== "GUARANTEE_FUND_DEATH" && input.calculationType !== "GUARANTEE_RECOURSE_DEATH")) {
     return {
       valid: false,
       schemaVersion: CALCULATION_SCHEMA_VERSION,
@@ -322,7 +323,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
       "Müteveffa okula gidiyorsa öğrenimin bitirileceği tarih girilmelidir."
     );
   }
-  if (educationEnd) {
+  if (educationEnd && isSchoolEducationLevel(draft.deceasedFamilyInfo?.educationStatus)) {
     if (!isValidIsoDateOnly(educationEnd)) {
       pushError(
         errors,
@@ -352,6 +353,14 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
     }
     if (!isValidIsoDateOnly(b.birthDate)) {
       pushError(errors, `beneficiaries[${i}].birthDate`, "INVALID_DATE", "Hak sahibi doğum tarihi geçersiz.");
+    }
+    const died = b.deathDate?.trim();
+    if (died) {
+      if (!isValidIsoDateOnly(died)) {
+        pushError(errors, `beneficiaries[${i}].deathDate`, "INVALID_DATE", "Vefat tarihi geçersiz.");
+      } else if (common.eventDate && isValidIsoDateOnly(common.eventDate) && died <= common.eventDate) {
+        pushError(errors, `beneficiaries[${i}].deathDate`, "INVALID_DATE", "Vefat tarihi kaza tarihinden sonra olmalıdır. Kazadan önce vefat eden kişi hak sahibi olarak girilmez.");
+      }
     }
   }
 
@@ -404,6 +413,14 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
         externalFaultRate: draft.externalFaultRate ?? 0,
       },
       (field, code, message) => pushError(errors, field, code, message)
+    );
+  }
+  if (draft.calculationType === "GUARANTEE_RECOURSE_DEATH") {
+    validateGuaranteeRecourseBlock(
+      draft.guaranteeRecourse,
+      true,
+      new Set([...(draft.beneficiaries ?? []).map((b) => b.id), "EXPENSES"]),
+      (field, message) => pushError(errors, field, "INVALID", message)
     );
   }
   validatePsdSettings(errors, {
@@ -500,6 +517,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
       () => true,
     ],
     ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["sgkRecourse", ["sgkRecourse"], () => true]] as typeof req) : []),
+    ...(draft.calculationType === "GUARANTEE_RECOURSE_DEATH" ? ([["guaranteeRecourse", ["guaranteeRecourse"], () => true]] as typeof req) : []),
   ];
 
   for (const [section, prefixes, hasData] of req) {

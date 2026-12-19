@@ -1,7 +1,7 @@
 import { getNetMinWageForDate, NET_MIN_WAGE_PERIODS } from "../../data/netMinWage.js";
 import { buildFuturePeriods } from "../trafficInjury/buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "../trafficInjury/dayCount360.js";
-import { discountRawForKn, knRawForPeriod } from "../trafficInjury/knFormat.js";
+import { discountRawForKn, increaseRateFor, knRawForPeriod } from "../trafficInjury/knFormat.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
 import type { TrafficDeathDraft } from "../types.js";
 import type {
@@ -127,7 +127,8 @@ function buildFutureEducationPeriods(
   educationEndDate: string,
   baseNetMinWage: number,
   father: TrafficDeathEducationExpenseParent | null,
-  mother: TrafficDeathEducationExpenseParent | null
+  mother: TrafficDeathEducationExpenseParent | null,
+  increaseRate: number
 ): TrafficDeathEducationExpenseFuturePeriod[] {
   const segments = buildFuturePeriods(calculationDate, educationEndDate, null);
   const dailyWage = dailyFromMonthly(baseNetMinWage);
@@ -137,7 +138,7 @@ function buildFutureEducationPeriods(
     const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
     if (dayCount <= 0) continue;
 
-    const knRaw = knRawForPeriod(seg.periodIndex);
+    const knRaw = knRawForPeriod(seg.periodIndex, increaseRate);
     const discountRaw = discountRawForKn(knRaw);
     const increasedExpense = roundMoney(dailyWage * dayCount * knRaw);
     const discountedExpense = roundMoney(increasedExpense / knRaw);
@@ -166,7 +167,9 @@ function buildFutureEducationPeriods(
 export function calculateEducationExpenseDeduction(
   draft: TrafficDeathDraft
 ): TrafficDeathEducationExpenseResult | null {
-  const educationEndDate = draft.educationExpenseDeduction?.educationEndDate?.trim() || "";
+  // Öğrenimi devam etmiyorsa (mezun / öğrenim görmüyor / diğer) eğitim gideri düşülmez.
+  const inSchool = ["preschool", "primary", "middle", "high", "university", "postgraduate"].includes(draft.deceasedFamilyInfo?.educationStatus ?? "");
+  const educationEndDate = inSchool ? draft.educationExpenseDeduction?.educationEndDate?.trim() || "" : "";
   const startDate = draft.common.eventDate?.trim() || "";
   const calculationDate = draft.common.calculationDate?.trim() || "";
   const fatherFound = findParent(draft, "father");
@@ -252,7 +255,8 @@ export function calculateEducationExpenseDeduction(
           educationEndDate,
           futureBaseNetMinWage,
           father,
-          mother
+          mother,
+          increaseRateFor(draft.calculationType)
         )
       : [];
 

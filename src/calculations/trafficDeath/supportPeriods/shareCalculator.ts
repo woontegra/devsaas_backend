@@ -31,13 +31,13 @@ export function formatShareFraction(
   return formatFraction(baseUnits, total);
 }
 
-/** Bilirkişi raporu yüzde gösterimi — %29, %12,5 */
+/** Bilirkişi raporu yüzde gösterimi — %29, %12,5, %33,33 (en çok 2 ondalık) */
 export function formatPercentageTr(percentage: number): string {
   if (Number.isInteger(percentage)) {
     return `%${percentage}`;
   }
-  const oneDecimal = Math.round(percentage * 10) / 10;
-  const str = oneDecimal.toString().replace(".", ",");
+  const twoDecimals = Math.round(percentage * 100) / 100;
+  const str = twoDecimals.toString().replace(".", ",");
   return `%${str}`;
 }
 
@@ -338,7 +338,7 @@ export function evolveShares(prev: ShareCarry | null, factors: SupportFactor[]):
 }
 
 /** Kesir ve yüzde gösterimi: dönemdeki bütün paylar ortak paydada yazılır (ör. 12/40). */
-export function buildShareEntriesFromCarry(carry: ShareCarry): Record<string, ShareEntry> {
+export function buildShareEntriesFromCarry(carry: ShareCarry, method: "PAY" | "PERCENT" = "PERCENT"): Record<string, ShareEntry> {
   const { factors, weights, transfers } = carry;
   if (factors.length === 0) return {};
   let lcd = 1;
@@ -367,11 +367,15 @@ export function buildShareEntriesFromCarry(carry: ShareCarry): Record<string, Sh
   const flooredKeys = new Set(
     factors.filter((f) => isParentKind(f.kind) || f.kind === "REAL_CHILD" || f.kind === "PROBABLE_CHILD").map((f) => f.key)
   );
-  const percentages = normalizeReportPercentagesFromUnits(
-    factors.map((f) => ({ key: f.key, units: numer(f) })),
-    100,
-    flooredKeys
-  );
+  // Pay esası: hesap tablodaki kesirle (birim + aktarılan) / toplam birim, yuvarlamadan yapılır.
+  const percentages: Record<string, number> =
+    method === "PAY"
+      ? Object.fromEntries(factors.map((f) => [f.key, ((f.units + (transfers.get(f.key) ?? 0)) / totalUnits) * 100]))
+      : normalizeReportPercentagesFromUnits(
+          factors.map((f) => ({ key: f.key, units: numer(f) })),
+          100,
+          flooredKeys
+        );
   const entries: Record<string, ShareEntry> = {};
   for (const f of factors) {
     const transferredUnits = transfers.get(f.key) ?? 0;
@@ -381,6 +385,9 @@ export function buildShareEntriesFromCarry(carry: ShareCarry): Record<string, Sh
       fraction = `(${f.units}+${transferredUnits})/${totalUnits}`;
     }
     const percentage = percentages[f.key] ?? 0;
+    // Taşınan pay, kesirde yazan (birim + aktarılan) / toplam birimden farklı mı?
+    const w = weights.get(f.key) ?? rat(0);
+    const differsFromFraction = method === "PERCENT" && w.n * totalUnits !== (f.units + transferredUnits) * w.d;
     entries[f.key] = {
       baseUnits: f.units,
       transferredUnits,
@@ -388,6 +395,7 @@ export function buildShareEntriesFromCarry(carry: ShareCarry): Record<string, Sh
       fraction,
       rate: percentage / 100,
       percentage,
+      ...(differsFromFraction ? { differsFromFraction: true } : {}),
     };
   }
   return entries;
