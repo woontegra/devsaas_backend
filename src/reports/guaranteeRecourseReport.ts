@@ -21,10 +21,12 @@ function table(columns: string[], rows: string[][], weights: number[]): TableBlo
 
 export function guaranteeRecourseReportBlocks(r: GuaranteeRecourseResult, opts: { headingText: string; death: boolean }): ReportBlock[] {
   const blocks: ReportBlock[] = [{ kind: "heading", text: opts.headingText }];
+  const gen = r.claimantIsInsurer ? "Sigorta şirketinin" : "Güvence Hesabının";
   blocks.push({
     kind: "paragraph",
-    text:
-      "Davacı Güvence Hesabının yaptığı ödemeler, önce zarar görenin yukarıda hesaplanan zararıyla, sonra kaza tarihindeki zorunlu mali sorumluluk sigortası kişi başı teminat limitiyle karşılaştırılmıştır. Hesaplanan zararı ya da limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır. Faiz limite dahil edilmemiştir.",
+    text: r.claimantIsInsurer
+      ? `Davacı sigorta şirketinin (${r.claimantName}) yaptığı ödemeler, önce zarar görenin yukarıda hesaplanan zararıyla, sonra poliçenin kişi başı teminat limitiyle karşılaştırılmıştır. Hesaplanan zararı ya da limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır. Faiz limite dahil edilmemiştir.`
+      : "Davacı Güvence Hesabının yaptığı ödemeler, önce zarar görenin yukarıda hesaplanan zararıyla, sonra kaza tarihindeki zorunlu mali sorumluluk sigortası kişi başı teminat limitiyle karşılaştırılmıştır. Hesaplanan zararı ya da limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır. Faiz limite dahil edilmemiştir.",
   });
   if (r.reason) {
     blocks.push({
@@ -36,13 +38,13 @@ export function guaranteeRecourseReportBlocks(r: GuaranteeRecourseResult, opts: 
   blocks.push({ kind: "subheading", text: opts.death ? "Hesaplanan zararla karşılaştırma (hak sahibi / gider bazında)" : "Hesaplanan zararla karşılaştırma" });
   blocks.push(
     table(
-      ["Zarar kalemi", "Hesaplanan zarar", "Güvence Hesabının ödediği", "Zararı aşan", "Hesaba alınan"],
+      ["Zarar kalemi", "Hesaplanan zarar", `${gen} ödediği`, "Zararı aşan", "Hesaba alınan"],
       r.losses.map((l) => [l.label, formatMoney(l.loss), formatMoney(l.paidTotal), formatMoney(l.excess), formatMoney(l.countedTotal)]),
       [2.2, 1.2, 1.3, 1.1, 1.2]
     )
   );
 
-  blocks.push({ kind: "subheading", text: "Teminat limiti kontrolü (kaza tarihindeki kişi başı limit)" });
+  blocks.push({ kind: "subheading", text: r.claimantIsInsurer ? "Teminat limiti kontrolü (poliçenin kişi başı limiti)" : "Teminat limiti kontrolü (kaza tarihindeki kişi başı limit)" });
   blocks.push(
     table(
       ["Ödeme türü", "Kişi başı limit", "Limit öncesi toplam", "Limiti aşan", "Hesaba alınan"],
@@ -59,7 +61,7 @@ export function guaranteeRecourseReportBlocks(r: GuaranteeRecourseResult, opts: 
   for (const t of r.teminat) {
     const g = t.garame;
     if (!g) continue;
-    blocks.push({ kind: "paragraph", text: `Garame (Güvence Hesabı Yönetmeliği m.18) — ${GUARANTEE_KIND_LABEL[t.kind]}`, bold: true });
+    blocks.push({ kind: "paragraph", text: `${r.claimantIsInsurer ? "Garame" : "Garame (Güvence Hesabı Yönetmeliği m.18)"} — ${GUARANTEE_KIND_LABEL[t.kind]}`, bold: true });
     blocks.push({
       kind: "paragraph",
       text: `Kaza başı limit: ${formatMoney(g.accidentLimit)}${g.accidentLimitSource === "TABLE" ? " (otomobil grubu: kişi başı limit × 5)" : " (elle)"}; bu zarar görenin tazminatı: ${formatMoney(g.own)}; aynı kazadaki toplam tazminat: ${formatMoney(g.total)}`,

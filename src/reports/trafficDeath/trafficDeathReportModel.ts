@@ -4,7 +4,9 @@
  * Pay, faiz, kusur, evlenme oranı ve tazminat burada yeniden hesaplanmaz.
  */
 import { guaranteeRecourseConclusionItems } from "../guaranteeRecourseReport.js";
-import { funeralAidExplainLines, sgkExplainLines } from "../../calculations/psdRule.js";
+import { recourseClaimantIsInsurer, recourseClaimantName } from "../../calculations/guaranteeRecourse.js";
+import { funeralAidExplainLines, psdOldLawNote, sgkExplainLines } from "../../calculations/psdRule.js";
+import { deceasedFaultOldLawNote } from "../../calculations/trafficDeath/deceasedFaultNote.js";
 import type { PersonLifeProfile } from "../../calculations/trafficDeath/supportPeriods/personLifeTypes.js";
 import type {
   TrafficDeathCalculationResult,
@@ -21,6 +23,7 @@ import {
   formatTrhYmd,
 } from "../trafficInjury/reportFormat.js";
 import { calendarSpanYmd } from "../../calculations/trafficInjury/dateUtils.js";
+import { responsiblePartyLabel } from "../../calculations/trafficDeathFaultRates.js";
 
 const LIFE_TABLE_LABEL = "TRH 2010";
 
@@ -50,6 +53,7 @@ const INCOME_MODE_LABELS: Record<string, string> = {
   fixed: "Sabit net gelir",
   average: "Ortalama net gelir",
   coefficient: "Katsayı (asgari ücret × katsayı)",
+  periods: "Dönem dönem ücret",
 };
 
 const EDUCATION_LABELS: Record<string, string> = {
@@ -145,6 +149,7 @@ export interface TrafficDeathReportModel {
   incomeRows: Array<[string, string]>;
   incomeNote: string;
   faultRows: Array<[string, string]>;
+  deceasedFaultOldLawNote: string | null;
   claimantLives: ReportGrid;
   claimantSupport: ReportGrid;
   shareIntro: string;
@@ -153,6 +158,10 @@ export interface TrafficDeathReportModel {
   /** Kesir ile yüzdenin farklı olduğu dönem varsa tablo altı notu (pay tabloları, 6.2, 7.2). */
   shareFractionNote: string | null;
   shareMethodNote: string;
+  /** Kaza tarihi (ISO); SGK rücu PSD eski kanun notu için */
+  eventDateIso: string;
+  /** Kusurlu hak sahibi varsa zarar hesabı tablosunun altındaki açıklama. */
+  claimantOwnFaultNote: string | null;
   processedShareNote: boolean;
   futureShareNote: boolean;
   processed: PeriodTables | null;
@@ -459,7 +468,7 @@ export function buildTrafficDeathReportModel(
       isSgk
         ? "SGK rücu (iş kazası nedeniyle destekten yoksun kalma)"
         : isGr
-          ? "Güvence Hesabı rücu (trafik kazası nedeniyle destekten yoksun kalma)"
+          ? `${recourseClaimantIsInsurer(draft.guaranteeRecourse) ? "Sigorta şirketi" : "Güvence Hesabı"} rücu (trafik kazası nedeniyle destekten yoksun kalma)`
           : `${isWork ? "İş kazası" : "Trafik kazası"} nedeniyle destekten yoksun kalma`,
     ],
     ["Kaza Tarihi", eventDate],
@@ -467,7 +476,7 @@ export function buildTrafficDeathReportModel(
     ["Müteveffa", deceasedName],
     ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["Davacı", "Sosyal Güvenlik Kurumu (SGK)"]] as Array<[string, string]>) : []),
     ...(draft.calculationType === "GUARANTEE_FUND_DEATH" ? ([["Davalı", "Güvence Hesabı"]] as Array<[string, string]>) : []),
-    ...(isGr ? ([["Davacı", "Güvence Hesabı"]] as Array<[string, string]>) : []),
+    ...(isGr ? ([["Davacı", recourseClaimantName(draft.guaranteeRecourse)]] as Array<[string, string]>) : []),
   ];
   const fileName = draft.common.internalFileName?.trim();
   if (fileName) metaRows.push(["Dosya / Hesap Adı", fileName]);
@@ -535,13 +544,46 @@ export function buildTrafficDeathReportModel(
   if (result.resolvedIncome.eventDateMinWage != null) {
     incomeRows.push(["Kaza tarihindeki asgari ücret", formatMoney(result.resolvedIncome.eventDateMinWage)]);
   }
+  if (incomeMode === "periods") {
+    const rows = [...(draft.accidentIncome?.wagePeriods ?? [])].sort((a, b) => a.startDate.localeCompare(b.startDate));
+    rows.forEach((r, i) => {
+      incomeRows.push([
+        `${i + 1}. dönem`,
+        `${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (${r.amountKind === "gross" ? "brüt, nete çevrildi" : "net"})`,
+      ]);
+    });
+    incomeRows.push([
+      "Açıklama",
+      "Girilen dönemlerde bu ücretler doğrudan kullanılmış; girilmeyen tarihlerde ve son dönemden sonra son dönemin asgari ücrete oranı (katsayı) uygulanmıştır. Brüt tutarlar o ayın SGK primi, işsizlik primi, gelir vergisi ve damga vergisi düşülerek nete çevrilmiştir. 31.12.2021 ve öncesi dönemlerde tutarlar AGİ hariçtir; AGİ ayrıca eklenmiştir.",
+    ]);
+  }
+  if (incomeMode === "coefficient") {
+    const gross = draft.accidentIncome?.coefficientBasis === "GROSS";
+    const k = draft.accidentIncome?.coefficientKnownWage;
+    const m = draft.accidentIncome?.coefficientMinWage;
+    if (k != null && m != null) {
+      incomeRows.push([
+        "Katsayı",
+        `Bilinen ${gross ? "brüt" : "net"} ücret ${formatMoney(k)} / ${gross ? "brüt" : "net"} asgari ücret ${formatMoney(m)} = ${result.resolvedIncome.coefficient.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`,
+      ]);
+    }
+    if (gross) {
+      incomeRows.push([
+        "Brütten nete",
+        "Her dönemde brüt asgari ücret × katsayı ile brüt ücret bulunmuş; SGK primi, işsizlik primi, gelir vergisi ve damga vergisi düşülerek nete çevrilmiştir. 31.12.2021 ve öncesi dönemlerde net, asgari geçim indirimi hariçtir; AGİ ayrıca eklenmiştir.",
+      ]);
+    }
+  }
 
   const faultRows: Array<[string, string]> = [["Müteveffa", formatPercent(result.deceasedFaultRate)]];
   for (const party of draft.responsibleParties ?? []) {
-    faultRows.push([FAULT_TYPE_LABELS[party.type] ?? party.type, formatPercent(party.faultRatio)]);
+    faultRows.push([responsiblePartyLabel(party, draft.responsibleParties ?? [], FAULT_TYPE_LABELS), formatPercent(party.faultRatio)]);
   }
   if (typeof draft.externalFaultRate === "number" && Number.isFinite(draft.externalFaultRate)) {
     faultRows.push(["Dava Dışı Kusur", formatPercent(draft.externalFaultRate)]);
+  }
+  if (result.claimantOwnFault) {
+    faultRows.push([`Hak sahibi ${result.claimantOwnFault.claimantName} (kendi kusuru)`, formatPercent(result.claimantOwnFault.rate)]);
   }
 
   const beneficiariesById = new Map(draft.beneficiaries.map((row) => [row.id, row]));
@@ -858,6 +900,7 @@ export function buildTrafficDeathReportModel(
   ]);
   const hasWorkPayments = (result.updatedWorkPaymentTotal ?? 0) > 0;
   const noCasco = draft.calculationType === "GUARANTEE_FUND_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
+  const grInsurer = draft.calculationType === "GUARANTEE_RECOURSE_DEATH" && recourseClaimantIsInsurer(draft.guaranteeRecourse);
   const lossInsuranceRows = result.claimantLosses.map((row) => [
     withStatus(row),
     formatMoney(row.capitalValueDeduction ?? 0),
@@ -1071,6 +1114,13 @@ export function buildTrafficDeathReportModel(
       rows: sharePercentageRows,
     },
     shareFractionNote: differingShareRanges.length > 0 ? SHARE_FRACTION_NOTE : null,
+    eventDateIso: draft.common.eventDate,
+    deceasedFaultOldLawNote: deceasedFaultOldLawNote(draft.common.eventDate, result.deceasedFaultRate, draft.calculationType),
+    claimantOwnFaultNote: result.claimantOwnFault
+      ? result.claimantOwnFault.applyToAll
+        ? `Hak sahibinin kendi kusuru (${result.claimantOwnFault.claimantName}, ${formatPercent(result.claimantOwnFault.rate)}), müteveffa kusuruyla birlikte tüm hak sahiplerinin zararından düşülmüştür.`
+        : `Hak sahibinin kendi kusuru (${result.claimantOwnFault.claimantName}, ${formatPercent(result.claimantOwnFault.rate)}), müteveffa kusuruyla birlikte yalnız bu hak sahibinin zararından düşülmüştür.`
+      : null,
     shareMethodNote:
       draft.shareMethod === "PERCENT"
         ? "Paylar yüzde esasına göre hesaplanmıştır."
@@ -1086,10 +1136,10 @@ export function buildTrafficDeathReportModel(
     insuranceEmpty:
       insurance.length === 0
         ? noCasco
-          ? "Hak sahibine bağlı Güvence Hesabı ödemesi bulunmamaktadır."
+          ? `Hak sahibine bağlı ${grInsurer ? "sigorta şirketi" : "Güvence Hesabı"} ödemesi bulunmamaktadır.`
           : "Hak sahibine bağlı ZMTS veya kasko ödemesi bulunmamaktadır."
         : null,
-    insuranceHeading: noCasco ? "9. GÜVENCE HESABI ÖDEMELERİ MAHSUP HESABI" : "9. SİGORTA VE KASKO MAHSUP HESABI",
+    insuranceHeading: noCasco ? (grInsurer ? "9. SİGORTA ŞİRKETİ ÖDEMELERİ MAHSUP HESABI" : "9. GÜVENCE HESABI ÖDEMELERİ MAHSUP HESABI") : "9. SİGORTA VE KASKO MAHSUP HESABI",
     educationExpensePast,
     educationExpenseFuture,
     increaseRatePercent: result.increaseRatePercent ?? 10,
@@ -1125,12 +1175,17 @@ export function buildTrafficDeathReportModel(
             `${withStatus(r)} — ilk peşin sermaye değeri ${formatMoney(r.capitalValueAmount ?? 0)}:`,
             ...sgkExplainLines(r.capitalValueAmount ?? 0, r.capitalValueFaultApplied ?? 0, result.psdRule!, formatMoney),
           ])
+          .concat(
+            result.claimantLosses.some((r) => (r.capitalValueAmount ?? 0) > 0) && psdOldLawNote(draft.common.eventDate, result.psdRule)
+              ? [psdOldLawNote(draft.common.eventDate, result.psdRule)!]
+              : []
+          )
       : [],
     lossInsurance: {
       columns: [
         "Hak Sahibi",
         "Peşin Sermaye Değeri (mahsup edilen)",
-        noCasco ? "Güvence Hesabından Ödenen" : "Sigorta Şirketinden Ödenen",
+        noCasco && !grInsurer ? "Güvence Hesabından Ödenen" : "Sigorta Şirketinden Ödenen",
         ...(noCasco ? [] : ["Kasko Şirketinden Ödenen"]),
         ...(hasWorkPayments ? ["İş Kazası Sigortasından Ödenen"] : []),
         "Mahsup Sonrası Kalan Zarar",
@@ -1167,7 +1222,7 @@ export function buildTrafficDeathReportModel(
     ...(result.guaranteeRecourse
       ? {
           guaranteeRecourse: result.guaranteeRecourse,
-          guaranteeRecourseHeading: otherItems.length > 0 ? "12. GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ" : "11. GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ",
+          guaranteeRecourseHeading: `${otherItems.length > 0 ? "12" : "11"}. ${recourseClaimantIsInsurer(draft.guaranteeRecourse) ? "SİGORTA ŞİRKETİNİN" : "GÜVENCE HESABININ"} ÖDEDİKLERİ VE FAİZ`,
         }
       : {}),
     finals: {

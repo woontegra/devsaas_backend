@@ -123,6 +123,17 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
         ? {
             coefficientKnownWage: normalizeMoneyOrNull(draft.accidentIncome.coefficientKnownWage),
             coefficientMinWage: normalizeMoneyOrNull(draft.accidentIncome.coefficientMinWage),
+            ...(draft.accidentIncome.coefficientBasis === "GROSS" ? { coefficientBasis: "GROSS" } : {}),
+          }
+        : {}),
+      ...(draft.accidentIncome.incomeMode === "periods"
+        ? {
+            wagePeriods: (draft.accidentIncome.wagePeriods ?? []).map((r) => ({
+              startDate: r.startDate,
+              endDate: r.endDate,
+              amount: normalizeMoney(r.amount),
+              amountKind: r.amountKind === "gross" ? "gross" : "net",
+            })),
           }
         : {}),
     },

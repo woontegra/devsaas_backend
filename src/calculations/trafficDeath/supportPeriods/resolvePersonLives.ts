@@ -148,6 +148,11 @@ export function resolveTrafficDeathPersonLives(
     if (died && isValidIsoDateOnly(died) && compareIso(died, accidentDate) > 0 && profile.effectiveSupportEndDate) {
       profile.effectiveSupportEndDate = minIso(profile.effectiveSupportEndDate, died);
     }
+    // Çocuk kazadan sonra evlendiyse evlenme tarihinde destekten (paydan) çıkar.
+    const married = b.relation === "child" && b.marriedAfterEvent === true ? b.marriageDate?.trim() : "";
+    if (married && isValidIsoDateOnly(married) && compareIso(married, accidentDate) > 0 && profile.effectiveSupportEndDate) {
+      profile.effectiveSupportEndDate = minIso(profile.effectiveSupportEndDate, married);
+    }
 
     profiles.push(profile);
   }

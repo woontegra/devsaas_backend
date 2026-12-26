@@ -5,6 +5,7 @@
 import { SGK_INTEREST_LABEL, recourseExplainLines, type SgkRecourseResult } from "../calculations/sgkRecourse.js";
 import type { ReportBlock, TableBlock } from "./trafficDeath/trafficDeathReportLayout.js";
 import { formatDateIso, formatMoney } from "./trafficInjury/reportFormat.js";
+import { psdOldLawNote } from "../calculations/psdRule.js";
 
 const pct = (n: number) => `%${(Math.round(n * 100) / 100).toLocaleString("tr-TR")}`;
 
@@ -26,7 +27,7 @@ export function sgkClaimComparisonBlocks(result: SgkRecourseResult | undefined):
 
 export function sgkRecourseReportBlocks(
   result: SgkRecourseResult,
-  opts: { headingText: string; ceilingLabel: string }
+  opts: { headingText: string; ceilingLabel: string; eventDate?: string }
 ): ReportBlock[] {
   const blocks: ReportBlock[] = [{ kind: "heading", text: opts.headingText }];
   blocks.push({
@@ -35,6 +36,8 @@ export function sgkRecourseReportBlocks(
   });
   for (const cat of result.categories) {
     blocks.push({ kind: "subheading", text: cat.label });
+    const oldLaw = cat.key === "psd" ? psdOldLawNote(opts.eventDate, cat.rule) : null;
+    if (oldLaw) blocks.push({ kind: "paragraph", text: oldLaw, note: true });
     if (cat.excluded) {
       blocks.push({
         kind: "paragraph",

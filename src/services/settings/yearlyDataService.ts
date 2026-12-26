@@ -10,6 +10,7 @@
 import { prisma } from "../../prisma/index.js";
 import { NET_MIN_WAGE_PERIODS, type MinWagePeriod } from "../../data/netMinWage.js";
 import { applyGrossMinWageYears } from "../../data/grossMinWage.js";
+import { applyExtraGrossToNetYears } from "../../data/grossToNet.js";
 import { LEGAL_INTEREST_RATE_PERIODS, type LegalInterestRatePeriod } from "../../data/legalInterestRates.js";
 import { ADVANCE_INTEREST_RATE_PERIODS } from "../../data/advanceInterestRates.js";
 import { DK_MIN_WAGE, type MinWageRow } from "../../data/denklestirici/minWage.js";
@@ -203,6 +204,8 @@ export function applyToTables(data: YearlyData): void {
 
   // Brüt asgari ücret (bakıcı gideri): panelin "Brüt-net" yıllarındaki brüt asgari ücret
   applyGrossMinWageYears(data.grossToNet);
+  // Brütten nete çevirme (brüt katsayı): panelden eklenen yılların vergi dilimleri
+  applyExtraGrossToNetYears(data.grossToNet);
 
   // Aynı asgari ücret Denkleştirici tablosuna da işlenir
   const dkWages = BASE_DK_MIN_WAGE.filter((b) => !overlaps(b[0], b[1])).map((r) => [...r] as MinWageRow);

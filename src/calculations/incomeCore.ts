@@ -1,6 +1,10 @@
 import { getNetMinWageForDate } from "../data/netMinWage.js";
+import { getGrossMinWageForDate } from "../data/grossMinWage.js";
+import { computeMonthlyNet, isGrossToNetYearSupported } from "../data/grossToNet.js";
 import { AGI_LAST_DATE, agiBoundaryDates, agiForDate, singleAgiForDate, type AgiFamily } from "../data/agi.js";
 import { roundMoney } from "./trafficInjury/money.js";
+import { addDaysIso } from "./trafficInjury/dateUtils.js";
+import type { WagePeriodRow } from "./types.js";
 
 /**
  * Bir tarihteki aylık gelirin bileşenleri (cetvel ve raporda gösterim için).
@@ -15,6 +19,9 @@ export interface IncomeDetail {
   agi: number;
   agiExcluded: boolean;
   passive: boolean;
+  /** Brüt katsayıda: o dönemin brüt asgari ücreti ve brüt asgari × katsayı ile bulunan brüt ücret */
+  grossMinWage?: number;
+  grossWage?: number;
 }
 
 export interface IncomeBreakdown extends IncomeDetail {
@@ -47,6 +54,10 @@ export interface IncomeRuleOptions {
   passiveStart: string | null;
   fallbackMonthly: number;
   warnings: string[];
+  /** Katsayı modunda dayanak: NET (varsayılan) ya da GROSS (brüt asgari × katsayı → net) */
+  coefficientBasis?: "NET" | "GROSS";
+  /** Dönem dönem ücret modu: girilen dönemler */
+  wagePeriods?: WagePeriodRow[];
 }
 
 /**
@@ -63,6 +74,28 @@ export interface IncomeRuleOptions {
  */
 export function createIncomeRules(opts: IncomeRuleOptions) {
   const { mode, coefficient, family, passiveStart, fallbackMonthly, warnings } = opts;
+  const grossBasis = mode === "coefficient" && opts.coefficientBasis === "GROSS";
+  const warnedYears = new Set<number>();
+  const wageRows = (opts.wagePeriods ?? [])
+    .filter((r) => r && r.startDate && r.endDate && r.startDate <= r.endDate && r.amount > 0)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  /** Satırın o tarihteki net tutarı (31.12.2021 ve öncesinde AGİ hariç). Brüt, o ayın vergisiyle nete çevrilir. */
+  const rowNet = (r: WagePeriodRow, date: string): number => {
+    if (r.amountKind !== "gross") return r.amount;
+    const year = Number(date.slice(0, 4));
+    if (!isGrossToNetYearSupported(year) && !warnedYears.has(year)) {
+      warnedYears.add(year);
+      warnings.push(`${year} yılı için brütten nete vergi tablosu yok; en yakın yılın tablosu kullanıldı.`);
+    }
+    return computeMonthlyNet(r.amount, year, Number(date.slice(5, 7)));
+  };
+  /** Satırın asgari ücrete oranı (katsayı): satır dışında kalan tarihlerde kullanılır. */
+  const rowCoefficient = (r: WagePeriodRow, refDate: string): number => {
+    const net = getNetMinWageForDate(refDate);
+    if (net == null) return 1;
+    const base = refDate <= AGI_LAST_DATE ? netMinWageExAgi(refDate) ?? net : net;
+    return base > 0 ? Math.round((rowNet(r, refDate) / base) * 10000) / 10000 : 1;
+  };
 
   const breakdown = (date: string, phase?: "ACTIVE" | "PASSIVE"): IncomeBreakdown => {
     const passive = phase ? phase === "PASSIVE" : !!passiveStart && date >= passiveStart;
@@ -85,6 +118,52 @@ export function createIncomeRules(opts: IncomeRuleOptions) {
       }
       return { monthly: net, minWage: net, coefficient: null, agi: 0, agiExcluded: false, passive: false };
     }
+    // Dönem dönem ücret: tarihi kapsayan satırın ücreti doğrudan; satır dışında kalan tarihte
+    // önceki satırın (yoksa ilk satırın) asgari ücrete oranı katsayı olarak uygulanır.
+    if (mode === "periods") {
+      const row = wageRows.find((r) => r.startDate <= date && date <= r.endDate);
+      if (row) {
+        const netEx = rowNet(row, date);
+        if (pre) {
+          const agi = family ? agiForDate(date, family) : singleAgiForDate(date);
+          return { monthly: roundMoney(netEx + agi), minWage: exAgi, coefficient: null, agi, agiExcluded: true, passive: false };
+        }
+        return { monthly: roundMoney(netEx), minWage: net, coefficient: null, agi: 0, agiExcluded: false, passive: false };
+      }
+      const prev = [...wageRows].reverse().find((r) => r.endDate < date);
+      const ref = prev ?? wageRows[0];
+      if (ref) {
+        const k = rowCoefficient(ref, prev ? ref.endDate : ref.startDate);
+        if (pre) {
+          const agi = family ? agiForDate(date, family) : singleAgiForDate(date);
+          return { monthly: roundMoney(roundMoney(exAgi * k) + agi), minWage: exAgi, coefficient: k, agi, agiExcluded: true, passive: false };
+        }
+        return { monthly: roundMoney(net * k), minWage: net, coefficient: k, agi: 0, agiExcluded: false, passive: false };
+      }
+      return { monthly: net, minWage: net, coefficient: null, agi: 0, agiExcluded: false, passive: false };
+    }
+    // Brüt katsayı: brüt asgari ücret × katsayı = brüt ücret, o dönemin primleri ve vergileriyle nete çevrilir.
+    // 2021 ve öncesinde net AGİ hariç çıkar; AGİ ayrıca eklenir.
+    if (grossBasis) {
+      const grossMin = getGrossMinWageForDate(date);
+      if (grossMin != null) {
+        const year = Number(date.slice(0, 4));
+        const month = Number(date.slice(5, 7));
+        if (!isGrossToNetYearSupported(year) && !warnedYears.has(year)) {
+          warnedYears.add(year);
+          warnings.push(`${year} yılı için brütten nete vergi tablosu yok; en yakın yılın tablosu kullanıldı.`);
+        }
+        const grossWage = roundMoney(grossMin * coefficient);
+        // Katsayı 1 ise o dönemin resmi net asgari ücreti kullanılır (yuvarlama farkı olmasın).
+        const netExAgi = Math.abs(coefficient - 1) < 1e-9 ? (pre ? exAgi : net) : computeMonthlyNet(grossWage, year, month);
+        if (pre) {
+          const agi = family ? agiForDate(date, family) : singleAgiForDate(date);
+          return { monthly: roundMoney(netExAgi + agi), minWage: exAgi, coefficient, agi, agiExcluded: true, passive: false, grossMinWage: grossMin, grossWage };
+        }
+        return { monthly: netExAgi, minWage: net, coefficient, agi: 0, agiExcluded: false, passive: false, grossMinWage: grossMin, grossWage };
+      }
+      warnings.push(`Tarih (${date}) için brüt asgari ücret bulunamadı; net katsayı ile hesaplandı.`);
+    }
     // Katsayı, sabit ücret ve ortalama gelir: tutar AGİ hariç girilir; 2021 ve öncesinde AGİ ayrıca eklenir.
     if (mode === "coefficient" || mode === "fixed" || mode === "average") {
       const shownCoef = mode === "coefficient" ? coefficient : null;
@@ -103,8 +182,17 @@ export function createIncomeRules(opts: IncomeRuleOptions) {
   const boundaries = (start: string, end: string): string[] => {
     const out: string[] = [];
     if (passiveStart && passiveStart > start && passiveStart <= end) out.push(passiveStart);
-    const agiMatters = mode === "coefficient" || mode === "fixed" || mode === "average" || (mode === "minWage" && !!family);
+    const agiMatters =
+      mode === "coefficient" || mode === "fixed" || mode === "average" || mode === "periods" || (mode === "minWage" && !!family);
     if (agiMatters) out.push(...agiBoundaryDates(start, end, family));
+    // Dönem dönem ücret: her satırın başı ve bitişinin ertesi günü dönem sınırıdır.
+    if (mode === "periods") {
+      for (const r of wageRows) {
+        for (const d of [r.startDate, addDaysIso(r.endDate, 1)]) {
+          if (d > start && d <= end) out.push(d);
+        }
+      }
+    }
     return out;
   };
 
@@ -113,5 +201,12 @@ export function createIncomeRules(opts: IncomeRuleOptions) {
 
 /** Satıra eklenecek gelir ayrıntısı. */
 export function incomeDetailOf(b: IncomeBreakdown): IncomeDetail {
-  return { minWage: b.minWage, coefficient: b.coefficient, agi: b.agi, agiExcluded: b.agiExcluded, passive: b.passive };
+  return {
+    minWage: b.minWage,
+    coefficient: b.coefficient,
+    agi: b.agi,
+    agiExcluded: b.agiExcluded,
+    passive: b.passive,
+    ...(b.grossMinWage != null ? { grossMinWage: b.grossMinWage, grossWage: b.grossWage } : {}),
+  };
 }

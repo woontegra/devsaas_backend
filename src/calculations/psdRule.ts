@@ -341,3 +341,16 @@ export function resolveShareRule(
     { trafficMode: "FULL", roles: opts.roles, joint: opts.joint ?? null, thirdHalf: opts.thirdHalf }
   );
 }
+
+/** 5510 sayılı Kanun m.21'in yürürlük tarihi: bu tarihten önceki kazalarda üçüncü kişiden PSD'nin tamamı isteniyordu. */
+export const PSD_OLD_LAW_DATE = "2008-10-01";
+
+/**
+ * Kaza 01.10.2008'den önceyse ve üçüncü kişi payı yarı üzerinden alınmışsa gösterilecek not; yoksa null.
+ * Hesap değişmez, yalnız bilgi verilir.
+ */
+export function psdOldLawNote(eventDate: string | null | undefined, rule: PsdRuleResult | null | undefined): string | null {
+  if (!eventDate || !rule || eventDate >= PSD_OLD_LAW_DATE) return null;
+  if (rule.kind !== "work" || !rule.shares.some((s) => s.halved)) return null;
+  return "Dikkat: Kaza tarihi 01.10.2008'den öncedir. Bu tarihten önceki kazalarda (506 sayılı Kanun dönemi) üçüncü kişiden peşin sermaye değerinin yarısı değil, tamamı × kusur oranı kadar istenebiliyordu. Program, 5510 sayılı Kanun m.21/4'e göre yarısını esas almıştır. Eski kural uygulanırsa üçüncü kişi payı iki katı olur.";
+}

@@ -156,6 +156,8 @@ export interface TrafficDeathResponsibleParty {
   id: string;
   type: TrafficDeathResponsibleType;
   faultRatio: number;
+  /** Kişinin kim olduğu (ör. Ustabaşı). Yalnız "İşveren yetkilisi / diğer" satırlarında; birden fazla olabilir. */
+  name?: string;
 }
 
 export interface TrafficInjuryParties {
@@ -216,7 +218,17 @@ export interface AverageIncomeSource {
   netAmount?: number;
 }
 
-export type IncomeMode = "minWage" | "fixed" | "average" | "coefficient";
+export type IncomeMode = "minWage" | "fixed" | "average" | "coefficient" | "periods";
+
+/** Dönem dönem ücret: kazadan sonra bilinen ücretler (bordro, meslek odası yazısı…). */
+export interface WagePeriodRow {
+  id: string;
+  startDate: string;
+  endDate: string;
+  amount: number;
+  /** Girilen tutar net mi brüt mü; brüt o ayın vergisiyle nete çevrilir */
+  amountKind: "net" | "gross";
+}
 
 export interface AccidentIncomeBlock {
   incomeMode: IncomeMode;
@@ -228,6 +240,14 @@ export interface AccidentIncomeBlock {
   coefficientKnownWage?: number | null;
   /** Katsayı modu: kullanıcının girdiği net asgari ücret */
   coefficientMinWage?: number | null;
+  /**
+   * Katsayının dayanağı: NET (varsayılan) net ücret / net asgari ücret;
+   * GROSS brüt ücret / brüt asgari ücret — her dönem brüt asgari ücret × katsayı nete çevrilir.
+   * GROSS seçiliyken coefficientKnownWage ve coefficientMinWage brüt tutarlardır.
+   */
+  coefficientBasis?: "NET" | "GROSS";
+  /** Dönem dönem ücret modu: satırlar (31.12.2021 ve öncesi tutarlar AGİ hariç) */
+  wagePeriods?: WagePeriodRow[];
   /**
    * AGİ için kaza tarihindeki aile durumu (31.12.2021 ve öncesi dönemler).
    * Seçilmezse bekâr AGİ'si dahil net asgari ücret kullanılır.
@@ -302,6 +322,9 @@ export interface Beneficiary {
   remarriageDate?: string | null;
   /** Kazadan sonra vefat ettiyse vefat tarihi: kişi bu tarihte paydan çıkar. */
   deathDate?: string | null;
+  /** Çocuk: kazadan sonra evlendi mi; evlenme tarihinde paydan çıkar. */
+  marriedAfterEvent?: boolean;
+  marriageDate?: string | null;
   /** Çocuk: öğrenim durumu (destek yaş sınırı önerisi için). */
   childEducationLevel?: DeceasedChildEducationLevel | null;
   /** Çocuk: destek yaş sınırı. Yoksa öneri: yükseköğrenim 25, erkek 18, kız 22. */
@@ -646,6 +669,11 @@ export interface TrafficDeathDraft extends DraftBase {
   passivePhaseAge?: number;
   responsibleParties?: TrafficDeathResponsibleParty[];
   externalFaultRate?: number;
+  /**
+   * Kazada kendisi de kusurlu olan hak sahibi (ör. aracı kullanan baba). Yoksa boş.
+   * applyToAll: true ise bu kusur diğer hak sahiplerinin tazminatından da düşülür; varsayılan yalnız kendisi.
+   */
+  claimantOwnFault?: { claimantId: string; rate: number; applyToAll?: boolean } | null;
   /** @deprecated */
   claimantFaultRates?: Record<string, number>;
   deathExpenses: DeathExpenseBlock;

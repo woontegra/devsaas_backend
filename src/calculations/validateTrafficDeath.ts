@@ -30,6 +30,7 @@ import {
 import {
   coerceResponsibleParties,
   isTrafficDeathFaultSumComplete,
+  resolveClaimantOwnFault,
   trafficDeathFaultSum,
 } from "./trafficDeathFaultRates.js";
 import { getNetMinWageForDate } from "../data/netMinWage.js";
@@ -188,10 +189,23 @@ function validateTrafficDeathFaultRates(
     pushError(errors, "externalFaultRate", "OUT_OF_RANGE", "Dava dışı kusur oranı 0–100 arasında olmalıdır.");
   }
 
+  const own = draft.claimantOwnFault;
+  if (own && typeof own === "object") {
+    if (!own.claimantId || !(draft.beneficiaries ?? []).some((b) => b.id === own.claimantId)) {
+      pushError(errors, "claimantOwnFault", "REQUIRED", "Kusurlu hak sahibini seçin.");
+    }
+    if (typeof own.rate !== "number" || Number.isNaN(own.rate)) {
+      pushError(errors, "claimantOwnFault", "INVALID_NUMBER", "Hak sahibinin kusur oranı sayı olmalıdır.");
+    } else if (!isInRange(own.rate, 0, 100)) {
+      pushError(errors, "claimantOwnFault", "OUT_OF_RANGE", "Hak sahibinin kusur oranı 0 ile 100 arasında olmalıdır.");
+    }
+  }
+
   const sum = trafficDeathFaultSum(
     typeof deceasedFault === "number" && !Number.isNaN(deceasedFault) ? deceasedFault : 0,
     parties,
-    typeof external === "number" && !Number.isNaN(external) ? external : 0
+    typeof external === "number" && !Number.isNaN(external) ? external : 0,
+    resolveClaimantOwnFault(draft)?.rate ?? 0
   );
   if (!isTrafficDeathFaultSumComplete(sum)) {
     pushWarning(
@@ -218,7 +232,9 @@ export function isTrafficDeathLiabilityComplete(draft: TrafficDeathDraft): boole
       return false;
     }
   }
-  return isTrafficDeathFaultSumComplete(trafficDeathFaultSum(deceasedFault, parties, external));
+  return isTrafficDeathFaultSumComplete(
+    trafficDeathFaultSum(deceasedFault, parties, external, resolveClaimantOwnFault(draft)?.rate ?? 0)
+  );
 }
 
 /** Pay motoru kusur toplamına bağlı değildir; eksik kusur adımı hesaplamayı engellemez. */
@@ -360,6 +376,16 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
         pushError(errors, `beneficiaries[${i}].deathDate`, "INVALID_DATE", "Vefat tarihi geçersiz.");
       } else if (common.eventDate && isValidIsoDateOnly(common.eventDate) && died <= common.eventDate) {
         pushError(errors, `beneficiaries[${i}].deathDate`, "INVALID_DATE", "Vefat tarihi kaza tarihinden sonra olmalıdır. Kazadan önce vefat eden kişi hak sahibi olarak girilmez.");
+      }
+    }
+    if (b.relation === "child" && b.marriedAfterEvent === true) {
+      const married = b.marriageDate?.trim();
+      if (!married) {
+        pushError(errors, `beneficiaries[${i}].marriageDate`, "REQUIRED", "Evlenme tarihini girin.");
+      } else if (!isValidIsoDateOnly(married)) {
+        pushError(errors, `beneficiaries[${i}].marriageDate`, "INVALID_DATE", "Evlenme tarihi geçersiz.");
+      } else if (common.eventDate && isValidIsoDateOnly(common.eventDate) && married <= common.eventDate) {
+        pushError(errors, `beneficiaries[${i}].marriageDate`, "INVALID_DATE", "Evlenme tarihi kaza tarihinden sonra olmalıdır.");
       }
     }
   }
@@ -505,7 +531,7 @@ export function validateTrafficDeathDraft(input: unknown): CalculationValidateRe
     ["supportRelations", ["supportRelations"], () => true],
     [
       "liability",
-      ["liability", "deceasedFaultRate", "responsibleParties", "externalFaultRate"],
+      ["liability", "deceasedFaultRate", "responsibleParties", "externalFaultRate", "claimantOwnFault"],
       () => isTrafficDeathLiabilityComplete(draft),
     ],
     ["marriageProbabilityDeduction", ["marriageProbabilityDeduction"], () => true],

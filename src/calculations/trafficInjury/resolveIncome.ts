@@ -34,7 +34,11 @@ export function resolveIncome(
 
   let baseMonthlyAtEvent: number;
   let coefficient: number;
-  if (incomeMode === "coefficient") {
+  if (incomeMode === "periods") {
+    // Dönem dönem ücret: gelir her tarih için girilen dönemlerden bulunur (kurallarda).
+    coefficient = 1;
+    baseMonthlyAtEvent = eventDateMinWage ?? 0;
+  } else if (incomeMode === "coefficient") {
     // Katsayı modu: kullanıcının bilinen ücret / asgari ücret ile bulduğu katsayı
     // kaza tarihindeki (ve sonraki dönemlerin) net asgari ücretine uygulanır.
     coefficient = computeIncomeCoefficient(draft.accidentIncome) ?? 0;
@@ -59,6 +63,8 @@ export function resolveIncome(
     passiveStart,
     fallbackMonthly: baseMonthlyAtEvent,
     warnings,
+    coefficientBasis: draft.accidentIncome.coefficientBasis,
+    wagePeriods: incomeMode === "periods" ? draft.accidentIncome.wagePeriods : undefined,
   });
 
   // Sabit ve ortalama gelirde kaza tarihindeki gelir kullanıcının girdiği tutardır.

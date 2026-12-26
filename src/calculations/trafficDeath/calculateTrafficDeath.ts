@@ -1,5 +1,6 @@
 import type { TrafficDeathDraft } from "../types.js";
 import { applyFault } from "../trafficInjury/applyFault.js";
+import { resolveClaimantOwnFault, responsiblePartyLabel } from "../trafficDeathFaultRates.js";
 import { resolvePsdRule, sgkDeduction, type PsdRuleResult } from "../psdRule.js";
 import { calculateSgkRecourse } from "../sgkRecourse.js";
 import { calculateGuaranteeRecourse } from "../guaranteeRecourse.js";
@@ -490,7 +491,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     work: isWorkCalculationType(draft.calculationType),
     parties: (draft.responsibleParties ?? []).map((p) => ({
       id: p.id,
-      name: RESPONSIBLE_LABEL[p.type] ?? p.type,
+      name: responsiblePartyLabel(p, draft.responsibleParties ?? [], RESPONSIBLE_LABEL),
       type: p.type,
       faultRate: p.faultRatio,
     })),
@@ -514,6 +515,9 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
       rearingByClaimant.set(educationExpenseDeduction.mother.claimantId, educationExpenseDeduction.motherTotal);
     }
   }
+  // Kazada kusurlu hak sahibi: kendi kusuru, müteveffa kusuruyla aynı adımda (yetiştirme giderinden sonra,
+  // evlenme ihtimalinden önce) düşülür. Varsayılan yalnız kendi tazminatından; seçilirse tüm hak sahiplerinden.
+  const claimantOwnFault = resolveClaimantOwnFault(draft);
   const filteredClaimants = [...lossMap.values()]
     .filter((c) => c.claimantId !== "deceased")
     .filter((c) => includeClaimantInLawsuitLosses(c.claimantStatus, garameMode))
@@ -521,11 +525,16 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
       const expense = rearingByClaimant.get(c.claimantId) ?? 0;
       const educationDeducted = expense > 0 ? roundMoney(Math.min(c.totalLoss, expense)) : 0;
       const baseForFault = roundMoney(c.totalLoss - educationDeducted);
-      const fault = applyFault(baseForFault, deceasedFaultRate);
+      const ownRate =
+        claimantOwnFault && (claimantOwnFault.applyToAll || claimantOwnFault.claimantId === c.claimantId)
+          ? claimantOwnFault.rate
+          : 0;
+      const fault = applyFault(baseForFault, deceasedFaultRate + ownRate);
       return {
         ...c,
         ...(educationDeducted > 0 ? { educationExpenseDeductionAmount: educationDeducted } : {}),
-        deceasedFaultRate: fault.injuredFaultRate,
+        ...(ownRate > 0 ? { claimantOwnFaultRate: ownRate } : {}),
+        deceasedFaultRate,
         lossAfterDeceasedFault: fault.totalAfterFault,
       };
     })
@@ -590,7 +599,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     work: isWorkCalculationType(draft.calculationType),
     parties: (draft.responsibleParties ?? []).map((p) => ({
       id: p.id,
-      name: RESPONSIBLE_LABEL[p.type] ?? p.type,
+      name: responsiblePartyLabel(p, draft.responsibleParties ?? [], RESPONSIBLE_LABEL),
       type: p.type,
       faultRate: p.faultRatio,
     })),
@@ -661,7 +670,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
             death: true,
             parties: (draft.responsibleParties ?? []).map((p) => ({
               id: p.id,
-              name: RESPONSIBLE_LABEL[p.type] ?? p.type,
+              name: responsiblePartyLabel(p, draft.responsibleParties ?? [], RESPONSIBLE_LABEL),
               type: p.type,
               faultRate: p.faultRatio,
             })),
@@ -683,7 +692,10 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
             death: true,
             eventDate: draft.common.eventDate,
             calculationDate: draft.common.calculationDate,
-            defendants: (draft.responsibleParties ?? []).map((p) => ({ name: RESPONSIBLE_LABEL[p.type] ?? p.type, faultRate: p.faultRatio ?? 0 })),
+            defendants: (draft.responsibleParties ?? []).map((p) => ({
+              name: responsiblePartyLabel(p, draft.responsibleParties ?? [], RESPONSIBLE_LABEL),
+              faultRate: p.faultRatio ?? 0,
+            })),
             targets: [
               ...claimantLosses
                 .filter((c) => c.claimantStatus !== "SYNTHETIC")
@@ -720,6 +732,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     futureTotal,
     totalSupportLoss,
     deceasedFaultRate,
+    ...(claimantOwnFault ? { claimantOwnFault } : {}),
     faultDeductionAmount,
     totalAfterFault,
     totalAfterMarriageProbability,

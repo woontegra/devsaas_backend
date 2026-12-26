@@ -67,6 +67,8 @@ export interface TrafficDeathClaimantLoss {
   totalLoss: number;
   /** Bu satıra uygulanan müteveffa kusur oranı. Eski kayıtlarda yoktur. */
   deceasedFaultRate?: number;
+  /** Bu satıra ayrıca uygulanan kusurlu hak sahibinin kendi kusur oranı. Yoksa boş. */
+  claimantOwnFaultRate?: number;
   /** (totalLoss − yetiştirme gideri) üzerine kusur bir kez uygulandıktan sonra kalan zarar. */
   lossAfterDeceasedFault?: number;
   /** Yalnız eş satırında kusur sonrası tutara uygulanan nihai evlenme ihtimali oranı. */
@@ -276,6 +278,8 @@ export interface TrafficDeathCalculationResult {
   futureTotal: number;
   totalSupportLoss: number;
   deceasedFaultRate: number;
+  /** Kazada kusurlu hak sahibi. Yoksa boş. */
+  claimantOwnFault?: { claimantId: string; claimantName: string; rate: number; applyToAll: boolean };
   faultDeductionAmount: number;
   totalAfterFault: number;
   /** Hak sahibi bazlı evlenme sütununun toplamı. Eski kayıtlarda yoktur. */

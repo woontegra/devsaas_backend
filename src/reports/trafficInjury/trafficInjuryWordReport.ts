@@ -1,6 +1,7 @@
-import { sgkExplainLines } from "../../calculations/psdRule.js";
+import { psdOldLawNote, sgkExplainLines } from "../../calculations/psdRule.js";
 import { sgkClaimComparisonBlocks, sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
 import { guaranteeRecourseConclusionItems, guaranteeRecourseReportBlocks } from "../guaranteeRecourseReport.js";
+import { recourseClaimantIsInsurer, recourseClaimantName } from "../../calculations/guaranteeRecourse.js";
 import type { DefendantParty, DefendantType, IncomeMode, TrafficInjuryDraft } from "../../calculations/types.js";
 import type { TrafficInjuryCalculationResult, TrafficInjuryPeriodRow, InsuranceDeductionGroup } from "../../calculations/trafficInjury/types.js";
 import { computeEffectiveTemporaryRange } from "../../calculations/tempIncapacityPeriodUtils.js";
@@ -47,7 +48,7 @@ function injuryTypeLabel(t: string): string {
   if (t === "WORK_INJURY") return "İş Kazası Yaralanma";
   if (t === "SGK_RECOURSE_INJURY") return "SGK Rücu Yaralanma";
   if (t === "GUARANTEE_FUND_INJURY") return "Güvence Hesabı Yaralanma";
-  if (t === "GUARANTEE_RECOURSE_INJURY") return "Güvence Hesabı Rücu Yaralanma";
+  if (t === "GUARANTEE_RECOURSE_INJURY") return "Güvence Hesabı / Sigorta Rücu Yaralanma";
   return "Trafik Kazası Yaralanma";
 }
 
@@ -68,6 +69,7 @@ const INCOME_MODE_LABELS: Record<IncomeMode, string> = {
   fixed: "Sabit net gelir",
   average: "Ortalama net gelir",
   coefficient: "Katsayı (asgari ücret × katsayı)",
+  periods: "Dönem dönem ücret",
 };
 
 function defendantDisplayName(d: DefendantParty, guarantee = false): string {
@@ -116,11 +118,25 @@ function incomeMethodDescription(draft: TrafficInjuryDraft, result: TrafficInjur
   if (mode === "coefficient") {
     const k = draft.accidentIncome.coefficientKnownWage;
     const m = draft.accidentIncome.coefficientMinWage;
+    const gross = draft.accidentIncome.coefficientBasis === "GROSS";
     if (k != null && m != null) {
       lines.push(
-        `Bilinen net ücret ${formatMoney(k)} / net asgari ücret ${formatMoney(m)} = katsayı ${result.resolvedIncome.coefficient.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
+        `Bilinen ${gross ? "brüt" : "net"} ücret ${formatMoney(k)} / ${gross ? "brüt" : "net"} asgari ücret ${formatMoney(m)} = katsayı ${result.resolvedIncome.coefficient.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
       );
     }
+    if (gross) {
+      lines.push(
+        "Her dönemde brüt asgari ücret × katsayı ile brüt ücret bulunmuş; SGK primi, işsizlik primi, gelir vergisi ve damga vergisi düşülerek nete çevrilmiştir. 31.12.2021 ve öncesi dönemlerde net, asgari geçim indirimi hariçtir; AGİ ayrıca eklenmiştir"
+      );
+    }
+  }
+  if (mode === "periods") {
+    for (const r of [...(draft.accidentIncome.wagePeriods ?? [])].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+      lines.push(`${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (${r.amountKind === "gross" ? "brüt, nete çevrildi" : "net"})`);
+    }
+    lines.push(
+      "Girilen dönemlerde bu ücretler doğrudan kullanılmış; girilmeyen tarihlerde ve son dönemden sonra son dönemin asgari ücrete oranı (katsayı) uygulanmıştır. Brüt tutarlar o ayın SGK primi, işsizlik primi, gelir vergisi ve damga vergisi düşülerek nete çevrilmiştir. 31.12.2021 ve öncesi dönemlerde tutarlar AGİ hariçtir; AGİ ayrıca eklenmiştir"
+    );
   }
   if (mode === "average" && draft.accidentIncome.averageNetResult != null) {
     lines.push(`Hesaplanan ortalama aylık net: ${formatMoney(draft.accidentIncome.averageNetResult)}`);
@@ -147,6 +163,7 @@ function periodicWagesDescription(result: TrafficInjuryCalculationResult): strin
 }
 
 function coefficientDescription(result: TrafficInjuryCalculationResult): string {
+  if (result.resolvedIncome.incomeMode === "periods") return "Dönem dönem ücret; son dönemden sonrası son dönemin asgari ücrete oranı ile devam eder.";
   const c = result.resolvedIncome.coefficient;
   if (c == null || !Number.isFinite(c) || Math.abs(c - 1) < 0.0001) {
     return "Asgari ücret üstü katsayı uygulanmamıştır.";
@@ -645,7 +662,7 @@ export function buildTrafficInjuryReportBlocks(
           ] as Array<[string, string]>)
         : gr
           ? ([
-              ["Davacı", "Güvence Hesabı"],
+              ["Davacı", recourseClaimantName(draft.guaranteeRecourse)],
               ["Dava dışı zarar gören", plaintiffName(draft)],
             ] as Array<[string, string]>)
           : ([["Davacı", plaintiffName(draft)]] as Array<[string, string]>)),
@@ -780,6 +797,7 @@ export function buildTrafficInjuryReportBlocks(
                   ...(result.psdRule
                     ? sgkExplainLines(result.psdTotal, result.psdFaultApplied ?? 0, result.psdRule, formatMoney).map((l) => [l, ""] as [string, string])
                     : []),
+                  ...(psdOldLawNote(draft.common.eventDate, result.psdRule) ? [[psdOldLawNote(draft.common.eventDate, result.psdRule)!, ""] as [string, string]] : []),
                   ["Peşin sermaye değeri mahsubu", `− ${formatMoney(result.psdDeductibleAfterFault)}`],
                   ["PSD sonrası maluliyet", formatMoney(result.permanentAfterPSD)],
                 ]
@@ -831,13 +849,14 @@ export function buildTrafficInjuryReportBlocks(
           ...insuranceSection(draft, result),
         ]),
     ...(result.guaranteeRecourse
-      ? guaranteeRecourseReportBlocks(result.guaranteeRecourse, { headingText: "11. Güvence Hesabının Ödedikleri ve Faiz", death: false })
+      ? guaranteeRecourseReportBlocks(result.guaranteeRecourse, { headingText: `11. ${recourseClaimantIsInsurer(draft.guaranteeRecourse) ? "Sigorta Şirketinin" : "Güvence Hesabının"} Ödedikleri ve Faiz`, death: false })
       : []),
 
     ...(result.sgkRecourse
       ? sgkRecourseReportBlocks(result.sgkRecourse, {
           headingText: "12. SGK'nın Ödedikleri ve Faiz",
           ceilingLabel: "Sigortalının kusur sonrası maluliyet zararı (işverenden isteyebileceği)",
+          eventDate: draft.common.eventDate,
         })
       : []),
     heading(result.sgkRecourse ? "13. Sonuç" : "12. Sonuç"),

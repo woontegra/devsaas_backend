@@ -36,8 +36,27 @@ export interface GuaranteeGarameInput {
   totalCompensation?: number;
 }
 
+
+/** Rücu davasında davacı: Güvence Hesabı (varsayılan) ya da ödeme yapan sigorta şirketi. */
+export type RecourseClaimant = "GUARANTEE_FUND" | "INSURER";
+
+export function recourseClaimantIsInsurer(b: { claimant?: RecourseClaimant } | undefined): boolean {
+  return b?.claimant === "INSURER";
+}
+/** Davacının adı: "Güvence Hesabı" ya da girilen sigorta şirketi adı. */
+export function recourseClaimantName(b: { claimant?: RecourseClaimant; insurerName?: string } | undefined): string {
+  return recourseClaimantIsInsurer(b) ? b?.insurerName?.trim() || "Sigorta şirketi" : "Güvence Hesabı";
+}
+/** Cümle içinde iyelik hâli: "Güvence Hesabının" / "Sigorta şirketinin" (şirket adına ek getirmemek için). */
+export function recourseClaimantGen(b: { claimant?: RecourseClaimant } | undefined): string {
+  return recourseClaimantIsInsurer(b) ? "Sigorta şirketinin" : "Güvence Hesabının";
+}
+
 /** Taslakta saklanan Güvence rücu bilgileri */
 export interface GuaranteeRecourseBlock {
+  /** Davacı: Güvence Hesabı (varsayılan) ya da sigorta şirketi */
+  claimant?: RecourseClaimant;
+  insurerName?: string;
   reason?: "UNINSURED" | "STOLEN" | "UNKNOWN" | "OTHER";
   reasonNote?: string;
   payments?: Array<{
@@ -113,6 +132,9 @@ export interface GuaranteeRecourseResult {
   defendants: Array<{ name: string; faultRate: number }>;
   reason?: GuaranteeRecourseBlock["reason"];
   reasonNote?: string;
+  /** Davacının adı ve sigorta şirketi mi */
+  claimantName: string;
+  claimantIsInsurer: boolean;
   interestType: "LEGAL" | "ADVANCE" | "MANUAL";
   manualRate?: number;
   interestFromLawsuit: boolean;
@@ -174,7 +196,8 @@ type Push = (field: string, message: string) => void;
 export function validateGuaranteeRecourseBlock(block: GuaranteeRecourseBlock | undefined, death: boolean, targetKeys: Set<string>, push: Push): void {
   const b = block ?? {};
   const pays = Array.isArray(b.payments) ? b.payments : [];
-  if (!pays.some((p) => (p.amount ?? 0) > 0)) push("guaranteeRecourse.payments", "Güvence Hesabının yaptığı en az bir ödeme girilmelidir.");
+  if (!pays.some((p) => (p.amount ?? 0) > 0)) push("guaranteeRecourse.payments", `${recourseClaimantGen(b)} yaptığı en az bir ödeme girilmelidir.`);
+  if (recourseClaimantIsInsurer(b) && !b.insurerName?.trim()) push("guaranteeRecourse.insurerName", "Sigorta şirketinin adını girin.");
   pays.forEach((p, i) => {
     if (typeof p.amount === "number" && p.amount < 0) push(`guaranteeRecourse.payments[${i}].amount`, `${i + 1}. ödemenin tutarı negatif olamaz.`);
     if ((p.amount ?? 0) > 0 && !isIso(p.date)) push(`guaranteeRecourse.payments[${i}].date`, `${i + 1}. ödemenin tarihi girilmelidir.`);
@@ -263,7 +286,7 @@ export function calculateGuaranteeRecourse(
       excess = money(excess + c);
     }
     if (excess > 0) {
-      warnings.push(`${t.label}: Güvence Hesabının ödemeleri (${tl(paidTotal)}) hesaplanan zararı (${tl(loss)}) aşıyor; aşan ${tl(excess)} rücu hesabından çıkarıldı.`);
+      warnings.push(`${t.label}: ${recourseClaimantGen(b)} ödemeleri (${tl(paidTotal)}) hesaplanan zararı (${tl(loss)}) aşıyor; aşan ${tl(excess)} rücu hesabından çıkarıldı.`);
     }
     losses.push({ target: t.key, label: t.label, loss, paidTotal, excess, countedTotal: money(paidTotal - excess) });
   }
@@ -359,8 +382,10 @@ export function calculateGuaranteeRecourse(
     mode,
     defendantsFault,
     defendants: ctx.defendants,
-    reason: b.reason,
-    reasonNote: b.reasonNote,
+    reason: recourseClaimantIsInsurer(b) ? undefined : b.reason,
+    reasonNote: recourseClaimantIsInsurer(b) ? undefined : b.reasonNote,
+    claimantName: recourseClaimantName(b),
+    claimantIsInsurer: recourseClaimantIsInsurer(b),
     interestType,
     manualRate: interestType === "MANUAL" ? b.interest?.manualRate : undefined,
     interestFromLawsuit: fromLawsuit,

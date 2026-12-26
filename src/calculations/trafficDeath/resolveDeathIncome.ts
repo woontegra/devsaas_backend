@@ -50,6 +50,8 @@ export function resolveDeathIncome(
       baseMonthlyAtEvent = eventDateMinWage ?? 0;
     } else if (incomeMode === "fixed") {
       baseMonthlyAtEvent = draft.accidentIncome.fixedAmount ?? 0;
+    } else if (incomeMode === "periods") {
+      baseMonthlyAtEvent = eventDateMinWage ?? 0;
     } else if (incomeMode === "coefficient") {
       baseMonthlyAtEvent = roundMoney((eventDateMinWage ?? 0) * (computeIncomeCoefficient(draft.accidentIncome) ?? 0));
     } else {
@@ -63,7 +65,9 @@ export function resolveDeathIncome(
   const coefficient =
     incomeMode === "coefficient" && !legacyNonWorking
       ? computeIncomeCoefficient(draft.accidentIncome) ?? 0
-      : eventBase != null && eventBase > 0
+      : incomeMode === "periods"
+        ? 1
+        : eventBase != null && eventBase > 0
         ? baseMonthlyAtEvent / eventBase
         : 1;
 
@@ -74,6 +78,8 @@ export function resolveDeathIncome(
     passiveStart,
     fallbackMonthly: baseMonthlyAtEvent,
     warnings,
+    coefficientBasis: legacyNonWorking ? undefined : draft.accidentIncome?.coefficientBasis,
+    wagePeriods: !legacyNonWorking && incomeMode === "periods" ? draft.accidentIncome?.wagePeriods : undefined,
   });
 
   const monthlyNetAtEvent =

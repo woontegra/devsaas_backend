@@ -61,6 +61,16 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
     calculationType: draft.calculationType,
     // Pay hesabı yöntemi yalnız yüzde esası seçildiyse eklenir.
     ...(draft.shareMethod === "PERCENT" ? { shareMethod: "PERCENT" } : {}),
+    // Kusurlu hak sahibi yalnız seçildiyse eklenir (eski kayıtların özeti değişmez).
+    ...(draft.claimantOwnFault && Number(draft.claimantOwnFault.rate) > 0
+      ? {
+          claimantOwnFault: {
+            claimantId: draft.claimantOwnFault.claimantId,
+            rate: Number(draft.claimantOwnFault.rate),
+            applyToAll: draft.claimantOwnFault.applyToAll === true,
+          },
+        }
+      : {}),
     employmentStatus: draft.employmentStatus ?? null,
     common: {
       eventDate: normalizeDate(draft.common?.eventDate),
@@ -80,6 +90,17 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
         ? {
             coefficientKnownWage: normalizeMoneyOrNull(income.coefficientKnownWage),
             coefficientMinWage: normalizeMoneyOrNull(income.coefficientMinWage),
+            ...(income.coefficientBasis === "GROSS" ? { coefficientBasis: "GROSS" } : {}),
+          }
+        : {}),
+      ...(income?.incomeMode === "periods"
+        ? {
+            wagePeriods: (income.wagePeriods ?? []).map((r) => ({
+              startDate: r.startDate,
+              endDate: r.endDate,
+              amount: normalizeMoney(r.amount),
+              amountKind: r.amountKind === "gross" ? "gross" : "net",
+            })),
           }
         : {}),
     },
@@ -93,6 +114,7 @@ export function normalizeTrafficDeathInput(draft: TrafficDeathDraft): Record<str
       claimantStatus: resolveBeneficiaryClaimantStatus(b),
       ...(b.relation === "child" && b.childEducationLevel ? { childEducationLevel: b.childEducationLevel } : {}),
       ...(b.relation === "child" && b.supportEndAge != null ? { supportEndAge: b.supportEndAge } : {}),
+      ...(b.relation === "child" && b.marriedAfterEvent === true && b.marriageDate ? { marriageDate: normalizeDate(b.marriageDate) } : {}),
     })),
     marriageProbabilityDeduction: {
       under18ChildCount: coerceUnder18ChildCount(draft.marriageProbabilityDeduction?.under18ChildCount),

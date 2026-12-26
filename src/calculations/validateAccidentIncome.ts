@@ -1,6 +1,7 @@
 import type { AccidentIncomeBlock, IncomeMode, ValidationIssue } from "./types.js";
 import { getNetMinWageForDate } from "../data/netMinWage.js";
 import { isValidIsoDateOnly, pushError, pushWarning } from "./validationHelpers.js";
+import { addDaysIso } from "./trafficInjury/dateUtils.js";
 
 /** Katsayı = bilinen net ücret / net asgari ücret (4 hane). Geçersizse null. */
 export function computeIncomeCoefficient(block: AccidentIncomeBlock | undefined): number | null {
@@ -16,7 +17,8 @@ export function resolveIncomeMode(block: AccidentIncomeBlock | undefined): Incom
   if (block.incomeMode === "minWage" ||
     block.incomeMode === "fixed" ||
     block.incomeMode === "average" ||
-    block.incomeMode === "coefficient") {
+    block.incomeMode === "coefficient" ||
+    block.incomeMode === "periods") {
     return block.incomeMode;
   }
   if (block.useAverage) return "average";
@@ -63,6 +65,51 @@ export function validateAccidentIncome(
       }
     }
   });
+
+  if (mode === "periods") {
+    const rows = Array.isArray(block.wagePeriods) ? block.wagePeriods : [];
+    if (rows.length === 0) {
+      pushWarning(warnings, `${fieldPrefix}.wagePeriods`, "INCOME_MISSING", "Dönem dönem ücret için en az bir dönem girilmelidir.");
+      return;
+    }
+    rows.forEach((r, i) => {
+      const prefix = `${fieldPrefix}.wagePeriods[${i}]`;
+      if (!isValidIsoDateOnly(r.startDate) || !isValidIsoDateOnly(r.endDate)) {
+        pushError(errors, prefix, "INVALID_DATE", `${i + 1}. dönemin başlangıç ve bitiş tarihi girilmelidir.`);
+      } else if (r.startDate > r.endDate) {
+        pushError(errors, prefix, "INVALID_RANGE", `${i + 1}. dönemin bitişi başlangıcından önce olamaz.`);
+      }
+      if (typeof r.amount !== "number" || Number.isNaN(r.amount) || r.amount <= 0) {
+        pushError(errors, `${prefix}.amount`, "INVALID_NUMBER", `${i + 1}. dönemin tutarı girilmelidir.`);
+      }
+    });
+    const sorted = rows
+      .filter((r) => isValidIsoDateOnly(r.startDate) && isValidIsoDateOnly(r.endDate) && r.startDate <= r.endDate)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1]!;
+      const cur = sorted[i]!;
+      if (cur.startDate <= prev.endDate) {
+        pushError(errors, `${fieldPrefix}.wagePeriods`, "OVERLAP", `Dönemler çakışıyor: ${prev.startDate} – ${prev.endDate} ile ${cur.startDate} – ${cur.endDate}.`);
+      } else if (addDaysIso(prev.endDate, 1) < cur.startDate) {
+        pushWarning(
+          warnings,
+          `${fieldPrefix}.wagePeriods`,
+          "GAP",
+          `${prev.endDate} ile ${cur.startDate} arasında ücret girilmemiş; bu aralıkta önceki dönemin asgari ücrete oranı (katsayı) kullanılır.`
+        );
+      }
+    }
+    if (sorted[0] && isValidIsoDateOnly(eventDate) && sorted[0].startDate > eventDate) {
+      pushWarning(
+        warnings,
+        `${fieldPrefix}.wagePeriods`,
+        "GAP",
+        `Kaza tarihi ile ilk dönem (${sorted[0].startDate}) arasında ücret girilmemiş; bu aralıkta ilk dönemin asgari ücrete oranı (katsayı) kullanılır.`
+      );
+    }
+    return;
+  }
 
   if (mode === "coefficient") {
     const fields: Array<["coefficientKnownWage" | "coefficientMinWage", string]> = [

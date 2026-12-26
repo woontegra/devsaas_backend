@@ -57,7 +57,8 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     { kind: "kv", rows: model.incomeRows },
     { kind: "paragraph", text: model.incomeNote },
     { kind: "subheading", text: "3.2 Kusur ve Sorumluluk" },
-    table({ columns: ["Taraf", "Oran"], rows: model.faultRows }, 1, [2, 1])
+    table({ columns: ["Taraf", "Oran"], rows: model.faultRows }, 1, [2, 1]),
+    ...(model.deceasedFaultOldLawNote ? [{ kind: "paragraph", text: model.deceasedFaultOldLawNote, note: true } as ReportBlock] : [])
   );
 
   push(
@@ -225,6 +226,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
       1,
       model.lossCalculation.columns.length > 6 ? [1.15, 1, 1, 1, 1, 1.08, 1.08] : [1.15, 1, 1, 1, 1.08, 1.08]
     ),
+    ...(model.claimantOwnFaultNote ? [{ kind: "paragraph", text: model.claimantOwnFaultNote, note: true } as ReportBlock] : []),
     { kind: "subheading", text: "10.2 Sigorta Mahsupları ve Kalan Zarar" },
     table(model.lossInsurance, 1, model.lossInsurance.columns.length > 5 ? [1.5, 1, 1, 1, 1, 1.1] : [1.6, 1, 1, 1, 1.1]),
     ...model.psdFormulas.map((text): ReportBlock => ({ kind: "paragraph", text, formula: true }))
@@ -254,13 +256,14 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
       ...sgkRecourseReportBlocks(model.sgkRecourse, {
         headingText: model.sgkRecourseHeading ?? "SGK'NIN ÖDEDİKLERİ VE FAİZ",
         ceilingLabel: "Hak sahiplerinin kusur sonrası destek zararı (isteyebilecekleri)",
+        eventDate: model.eventDateIso,
       })
     );
   }
   if (model.guaranteeRecourse) {
     push(
       ...guaranteeRecourseReportBlocks(model.guaranteeRecourse, {
-        headingText: model.guaranteeRecourseHeading ?? "GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ",
+        headingText: model.guaranteeRecourseHeading ?? (model.guaranteeRecourse.claimantIsInsurer ? "SİGORTA ŞİRKETİNİN ÖDEDİKLERİ VE FAİZ" : "GÜVENCE HESABININ ÖDEDİKLERİ VE FAİZ"),
         death: true,
       })
     );

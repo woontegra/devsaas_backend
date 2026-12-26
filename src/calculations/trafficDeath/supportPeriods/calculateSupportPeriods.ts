@@ -30,7 +30,9 @@ function describePeriod(
     const name = b?.fullName?.trim() ? ` (${b.fullName.trim()})` : "";
     // Vefat tarihi girilmişse çıkış vefatla olmuştur.
     const died = b?.deathDate?.trim();
-    return died && died === segStart ? `${name} vefat etti,` : name;
+    if (died && died === segStart) return `${name} vefat etti,`;
+    const married = b?.relation === "child" && b.marriedAfterEvent === true ? b.marriageDate?.trim() : "";
+    return married && married === segStart ? `${name} evlendi,` : name;
   };
   const parts: string[] = [];
   if (segStart === ctx.deathDate) parts.push("Ölüm – işlemiş dönem");

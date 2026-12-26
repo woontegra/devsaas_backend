@@ -19,6 +19,7 @@ import { roundMoney } from "./money.js";
 import { increaseRateFor } from "./knFormat.js";
 import type { OtherExpenseRow, TrafficInjuryCalculationResult } from "./types.js";
 import { assertDisabilityStartDateForCalculation } from "../disabilityStartDateValidation.js";
+import { liabilityPartyType } from "../liabilityPartyType.js";
 
 function sumPsd(documents: TrafficInjuryDraft["capitalValueDocuments"]): number {
   return roundMoney(
@@ -122,13 +123,12 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
 
   // PSD ve sosyal yardım ödeneği için ortak mahsup kuralı (trafik: tamamı/yarısı/düşülmesin;
   // iş kazası: işveren / üçüncü kişi payı).
-  const defendantTypes = new Map((draft.parties?.defendants ?? []).map((d) => [d.id, d.type as string]));
   const ruleParams = {
     work: isWorkCalculationType(draft.calculationType),
     parties: (draft.liability?.parties ?? []).map((p) => ({
       id: p.id,
       name: p.name,
-      type: defendantTypes.get(p.id) ?? "",
+      type: liabilityPartyType(p.id, draft.parties?.defendants ?? []),
       faultRate: p.faultRatio,
     })),
     externalFaultRate: draft.liability?.externalFaultRatio ?? 0,
