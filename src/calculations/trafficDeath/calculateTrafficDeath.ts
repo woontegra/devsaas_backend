@@ -29,6 +29,8 @@ import { incomeDetailOf } from "../incomeCore.js";
 import { sumDeathExpenses } from "./deathExpenses.js";
 import { computeGarameResponsibilityShares, garameBase } from "./garameResponsibilityShares.js";
 import { calculateEducationExpenseDeduction } from "./educationExpenseDeduction.js";
+import { convertPaymentRecords, resolveForeignCurrency } from "../foreignCurrency.js";
+import { resolveProcessedYearEnd } from "../trafficInjury/buildProcessedPeriods.js";
 import type {
   ClaimantUpdatedPaymentDetail,
   TrafficDeathCalculationResult,
@@ -338,7 +340,23 @@ function accumulateClaimant(
  * kişilerin hesabı da bütün tablolarda "Dava dışı" olarak görünür (garamenin nasıl bulunduğu
  * görülebilsin diye). Garame gerekmiyorsa hesap yalnız davacılarla yeniden yapılır.
  */
-export function calculateTrafficDeath(input: TrafficDeathDraft): TrafficDeathCalculationResult {
+export function calculateTrafficDeath(rawInput: TrafficDeathDraft): TrafficDeathCalculationResult {
+  // Yabancı para birimiyle hesap: TL girilen sigorta şirketi ödemeleri ve kişi başı limitleri kurla çevrilir.
+  const fx = resolveForeignCurrency(rawInput);
+  const convGarame = <T extends { personLimit?: number } | undefined>(g: T): T =>
+    g && typeof g.personLimit === "number" && fx?.rate ? { ...g, personLimit: Math.round((g.personLimit / fx.rate) * 100) / 100 } : g;
+  const input: TrafficDeathDraft =
+    fx?.rate
+      ? {
+          ...rawInput,
+          zmtsPayments: convertPaymentRecords(rawInput.zmtsPayments, fx.rate) ?? [],
+          cascoPayments: convertPaymentRecords(rawInput.cascoPayments, fx.rate) ?? [],
+          ...(rawInput.workInsurerPayments ? { workInsurerPayments: convertPaymentRecords(rawInput.workInsurerPayments, fx.rate) } : {}),
+          zmtsGarame: convGarame(rawInput.zmtsGarame),
+          cascoGarame: convGarame(rawInput.cascoGarame),
+          workGarame: convGarame(rawInput.workGarame),
+        }
+      : rawInput;
   // Güvence Hesabı dosyalarında kasko şirketi yoktur; eski kayıtlarda kalmış kasko ödemesi hesaba girmez.
   // Güvence Hesabı rücu dosyalarında sigorta şirketi yoktur; bütün hak sahipleri dava dışıdır ve hesapta kalır.
   const draft: TrafficDeathDraft =
@@ -357,7 +375,16 @@ export function calculateTrafficDeath(input: TrafficDeathDraft): TrafficDeathCal
 
 function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean): TrafficDeathCalculationResult {
   const warnings: string[] = [];
-  const support = calculateTrafficDeathSupportPeriods(draft);
+  // Seçimlik: işlemiş dönem hesap tarihinin yılı sonuna kadar uzatılırsa destek dönemleri, gelir ve yetiştirme gideri
+  // 31.12'ye göre ayrılır; ödemelerin güncellenmesi, evlenme ihtimali yaşı vb. gerçek hesap tarihinde kalır.
+  const processedYearEnd = resolveProcessedYearEnd(draft.common);
+  if (draft.common.extendProcessedToYearEnd === true && !processedYearEnd) {
+    warnings.push("İşlemiş dönem yıl sonuna uzatılamadı: hesap yılının yıl sonu asgari ücreti tabloda yok.");
+  }
+  const lossDraft: TrafficDeathDraft = processedYearEnd
+    ? { ...draft, common: { ...draft.common, calculationDate: processedYearEnd } }
+    : draft;
+  const support = calculateTrafficDeathSupportPeriods(lossDraft);
   if (support.errors.length > 0) {
     throw new Error(support.errors.join(" · ") || "Destek dönemleri hesaplanamadı.");
   }
@@ -368,8 +395,8 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
       ? draft.passivePhaseAge
       : suggestedPassivePhaseAge(draft.calculationType, draft.deceased.gender);
   const passivePhaseStartDate = draft.deceased.birthDate ? addYearsToIso(draft.deceased.birthDate, passivePhaseAge) : null;
-  const income = resolveDeathIncome(draft, warnings, passivePhaseStartDate);
-  const calcDate = draft.common.calculationDate;
+  const income = resolveDeathIncome(lossDraft, warnings, passivePhaseStartDate);
+  const calcDate = lossDraft.common.calculationDate;
   const columnKeys = support.columnKeys;
   const processedRows: TrafficDeathProcessedClaimantRow[] = [];
   const futureRows: TrafficDeathFutureClaimantRow[] = [];
@@ -505,7 +532,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
   const beneficiaryOrder = new Map(draft.beneficiaries.map((b, i) => [b.id, i]));
   // Yetiştirme gideri: kusur indiriminden ÖNCE babanınki babanın, annenin annenin toplam zararından düşülür;
   // kusur indirimi kalan tutara uygulanır.
-  const educationExpenseDeduction = calculateEducationExpenseDeduction(draft);
+  const educationExpenseDeduction = calculateEducationExpenseDeduction(lossDraft);
   const rearingByClaimant = new Map<string, number>();
   if (educationExpenseDeduction?.status === "READY") {
     if (educationExpenseDeduction.father) {
@@ -707,7 +734,9 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
         )
       : undefined;
 
+  const fxInfo = resolveForeignCurrency(draft);
   return {
+    ...(fxInfo ? { foreignCurrency: { code: fxInfo.code, symbol: fxInfo.symbol, name: fxInfo.name, rate: fxInfo.rate, rateDate: fxInfo.rateDate, rateAuto: fxInfo.rateAuto, passiveMonthly: fxInfo.passiveMonthly } } : {}),
     calculationType: "TRAFFIC_DEATH",
     resolvedIncome: {
       incomeMode: income.incomeMode,
@@ -746,6 +775,7 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
     deathExpenses,
     garameResponsibilityShares,
     educationExpenseDeduction: educationExpenseDeduction ?? undefined,
+    ...(processedYearEnd ? { processedYearEndDate: processedYearEnd } : {}),
     ...paymentCards,
     ...(sgkRecourse ? { sgkRecourse } : {}),
     ...(guaranteeRecourse ? { guaranteeRecourse } : {}),

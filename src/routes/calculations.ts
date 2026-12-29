@@ -1,6 +1,7 @@
 import { buildTrafficDeathReportBlocks } from "../reports/trafficDeath/trafficDeathReportLayout.js";
 import { renderReportBlocksToUdf } from "../reports/udf/udfReport.js";
 import { Router } from "express";
+import { tcmbRate } from "../calculations/foreignCurrency.js";
 import { authMiddleware } from "../middleware/authMiddleware.js";
 import type { AuthRequest } from "../middleware/authMiddleware.js";
 import { validateCalculationDraft } from "../calculations/validateDraft.js";
@@ -35,8 +36,22 @@ import {
   trialErrorHttpPayload,
 } from "../services/trial/trialRunCreditService.js";
 import { TrialEntitlementError } from "../services/trial/trialEntitlementService.js";
+import { isMalpracticeType, mapMalpracticeStrings } from "../reports/malpracticeText.js";
 
 export const calculationsRouter = Router();
+
+/**
+ * Tıbbi Hata sayfaları trafik sayfalarının hesap motorunu aynen kullanır; ekrana dönen metinlerde
+ * yalnız kelimeler değişir (kaza → olay, trafiğe özel davalı adları → tıbbi hata karşılıkları).
+ */
+calculationsRouter.use((req, res, next) => {
+  const t = (req.body as { calculationType?: unknown } | undefined)?.calculationType;
+  if (isMalpracticeType(t)) {
+    const original = res.json.bind(res);
+    res.json = ((body: unknown) => original(mapMalpracticeStrings(body))) as typeof res.json;
+  }
+  next();
+});
 
 function readClientCalculationId(req: import("express").Request): string | null {
   const header = req.header("x-aktuerya-calculation-id");
@@ -61,6 +76,18 @@ function respondAccessDenied(
  * POST /calculations/validate
  * Yalnızca veri doğrulama. Parasal sonuç, motor, TRH, rapor yok.
  */
+/** Yabancı para birimiyle hesap: TCMB döviz alış kuru (tarihteki ya da önceki son iş günü). Sterlin için yoktur. */
+calculationsRouter.get("/fx-rate", authMiddleware, (req, res) => {
+  const code = String(req.query.code ?? "");
+  const date = String(req.query.date ?? "");
+  if ((code !== "EUR" && code !== "USD" && code !== "GBP") || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    res.status(400).json({ error: "Geçersiz para birimi veya tarih." });
+    return;
+  }
+  const r = tcmbRate(code, date);
+  res.json(r ? { rate: r.rate, date: r.date, source: "TCMB döviz alış" } : { rate: null, date: null, source: null });
+});
+
 calculationsRouter.post("/validate", authMiddleware, (req, res) => {
   const outcome = validateCalculationDraft(req.body);
   if (!outcome.valid) {
@@ -131,6 +158,7 @@ calculationsRouter.post("/support-periods", authMiddleware, (req, res) => {
     shareRatioPeriods: result.shareRatioPeriods,
     columnKeys: result.columnKeys,
     personLives: result.personLives,
+    probableChildAgeNotes: result.probableChildAgeNotes ?? [],
     warnings: [...validation.warnings, ...result.warnings.map((m) => ({ code: "SUPPORT_PERIOD", message: m }))],
     errors: result.errors,
   });

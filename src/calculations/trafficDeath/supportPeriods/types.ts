@@ -23,9 +23,11 @@ export type TimelineEventKind =
   | "REARING_START"
   | "REARING_END"
   | "MILITARY_START"
+  | "SUPPORT_START_18"
   | "MILITARY_END"
   | "PROBABLE_MARRIAGE"
   | "PROBABLE_CHILD_BIRTH"
+  | "REAL_CHILD_BIRTH"
   | "PROBABLE_CHILD_EXIT"
   | "CHILD_SUPPORT_END"
   | "SPOUSE_SUPPORT_END"
@@ -80,8 +82,22 @@ export interface SupportPeriodMotorResult {
   }>;
   columnKeys: Array<{ key: string; header: string; subLabel?: string; synthetic?: boolean }>;
   personLives: PersonLifeProfile[];
+  /** Farazi çocuğun doğumunda müteveffa veya eş 55 yaşını geçiyorsa ekranda gösterilecek bilgi (hesabı etkilemez). */
+  probableChildAgeNotes?: ProbableChildAgeNote[];
   warnings: string[];
   errors: string[];
+}
+
+export interface ProbableChildAgeNote {
+  order: number;
+  /** Ekrandaki cümlenin başı, ör. "1. farazi çocuğun" veya "Farazi 2. çocuğun". */
+  childLabel: string;
+  birthDate: string;
+  deceasedAge: number;
+  /** Gerçek eşin yaşı; muhtemel eşin doğum tarihi bilinmediğinden muhtemel eşte null. */
+  spouseAge: number | null;
+  /** Kullanıcının 1. adımda değiştirebileceği seçimin adı. */
+  controlLabel: string;
 }
 
 /**
@@ -110,6 +126,8 @@ export interface ParsedSupportContext {
   probableSpouseAfterExit: boolean;
   /** Eş çıkınca muhtemel eşle birlikte kaç farazi çocuk (0–2) */
   probableSpouseAfterExitChildCount: number;
+  /** Farazi evlenme yaşı (18–40); null: bugünkü kural. */
+  probableMarriageAge: number | null;
   /** Askerlik başlangıcı (dahil) — yalnız askerliğini yapmamış erkek müteveffa. */
   militaryStartDate: string | null;
   /** Askerlik bitişinden sonraki ilk gün (hariç sınır). */
@@ -118,6 +136,8 @@ export interface ParsedSupportContext {
   /** Yetiştirme (öğrenim) dönemi sonu. */
   rearingEndDate: string | null;
   isChildAtDeath: boolean;
+  /** "18 yaşından başlat" seçiliyse 18. doğum günü; bu tarihten önce destek hesaplanmaz. */
+  supportStartDate: string | null;
   realSpouse: {
     beneficiaryId: string;
     remarried: boolean;
@@ -133,6 +153,8 @@ export interface ParsedSupportContext {
     supportEndDate: string | null;
     effectiveSupportEndDate: string | null;
     supportActiveAtDeath: boolean;
+    /** Kazadan sonra doğdu: doğumda pay hesabına girer. */
+    bornAfterDeath?: boolean;
   }>;
   realMother: {
     key: string;

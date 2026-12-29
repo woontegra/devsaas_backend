@@ -3,6 +3,7 @@ import type {
   InsurancePaymentRecord,
   TrafficInjuryDraft,
 } from "../types.js";
+import { manualLifeYears } from "../types.js";
 import { roundMoney } from "../trafficInjury/money.js";
 import { CALCULATION_HASH_VERSION } from "./calculationHashVersion.js";
 import { activeCaregiverRow } from "../trafficInjury/calculateCaregiver.js";
@@ -88,14 +89,20 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
     common: {
       eventDate: normalizeDate(draft.common.eventDate),
       calculationDate: normalizeDate(draft.common.calculationDate),
+      ...(draft.common?.extendProcessedToYearEnd === true ? { extendProcessedToYearEnd: true } : {}),
     },
     processedPeriodStartDate: normalizeDate(draft.processedPeriodStartDate),
     processedPeriodEndDate: normalizeDate(draft.processedPeriodEndDate),
     plaintiff: {
       birthDate: normalizeDate(draft.parties.plaintiff.birthDate),
       gender: draft.parties.plaintiff.gender || null,
+      ...(draft.parties.plaintiff.diedAfterAccident === true && draft.parties.plaintiff.deathDate
+        ? { deathDate: normalizeDate(draft.parties.plaintiff.deathDate) }
+        : {}),
     },
     passivePhaseAge: draft.passivePhaseAge ?? null,
+    ...(manualLifeYears(draft.manualLifeExpectancy) != null ? { manualLifeYears: manualLifeYears(draft.manualLifeExpectancy) } : {}),
+    ...(draft.foreignCurrency?.code ? { foreignCurrency: { code: draft.foreignCurrency.code, rateDate: draft.foreignCurrency.rateDate ?? null, rate: draft.foreignCurrency.rate ?? null, passiveMonthly: draft.foreignCurrency.passiveMonthly ?? null } } : {}),
     // Askerlik yalnız seçildiyse eklenir; eski kayıtların özeti değişmez.
     ...(draft.military?.status === "NOT_COMPLETED"
       ? { military: { status: "NOT_COMPLETED", durationMonths: draft.military.durationMonths === 6 ? 6 : 12, gapYears: draft.military.gapYears === 2 ? 2 : 1 } }
@@ -105,18 +112,23 @@ export function normalizeTrafficInjuryInput(draft: TrafficInjuryDraft): Record<s
     disability: {
       permanentDisabilityRate: normalizeRate(draft.disability.permanentDisabilityRate),
       disabilityStartDate: normalizeDate(draft.disability.disabilityStartDate),
+      ...(draft.disability.startAt18 === true ? { startAt18: true } : {}),
     },
     temporaryIncapacityPeriods: draft.temporaryIncapacityPeriods.map((p) => ({
       startDate: normalizeDate(p.startDate),
       endDate: normalizeDate(p.endDate),
     })),
     temporaryIncapacityIgnoreGaps: draft.temporaryIncapacityIgnoreGaps === true,
+    ...(draft.temporaryIncapacitySkipUnder18 === true ? { temporaryIncapacitySkipUnder18: true } : {}),
+    ...(draft.temporaryIncapacitySkipUnder18 === true && draft.temporaryIncapacityUnder18Blank === true ? { temporaryIncapacityUnder18Blank: true } : {}),
     liability: {
       injuredFaultRatio: normalizeRate(draft.liability.injuredFaultRatio),
       externalFaultRatio: normalizeRate(draft.liability.externalFaultRatio),
     },
     accidentIncome: {
       incomeMode: draft.accidentIncome.incomeMode,
+      ...(draft.accidentIncome.agiFamily?.maritalStatus === "NO_AGI" ? { agiNone: true } : {}),
+      ...(typeof draft.zmtsTemporaryInLimit === "boolean" ? { zmtsTemporaryInLimit: draft.zmtsTemporaryInLimit } : {}),
       fixedAmount: normalizeMoneyOrNull(draft.accidentIncome.fixedAmount),
       averageNetResult: normalizeMoneyOrNull(draft.accidentIncome.averageNetResult),
       ...(draft.accidentIncome.incomeMode === "coefficient"

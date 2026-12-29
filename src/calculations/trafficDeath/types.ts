@@ -184,8 +184,10 @@ export interface TrafficDeathEducationExpenseResult {
   status: "READY" | "NO_END_DATE" | "INVALID_RANGE" | "NO_PARENTS" | "NO_MIN_WAGE";
   /** Kaza / olay tarihi. */
   startDate: string | null;
-  /** Öğrenimin bitirileceği tarih. */
+  /** Öğrenimin bitirileceği tarih (okula gitmeyen 18 yaş altı müteveffada 18. doğum günü). */
   endDate: string | null;
+  /** Bitiş öğrenim değil 18 yaş (öğrenim görmüyor / mezun, kaza tarihinde 18 yaşından küçük). */
+  endIsAge18?: boolean;
   calculationDate: string | null;
   shareRate: number;
   father: TrafficDeathEducationExpenseParent | null;
@@ -323,6 +325,10 @@ export interface TrafficDeathCalculationResult {
    * finalCompensation’a bu sürümde bağlanmaz.
    */
   educationExpenseDeduction?: TrafficDeathEducationExpenseResult;
+  /** "İşlemiş dönemi yıl sonuna kadar uzat" uygulandıysa işlemiş dönem sonu (31.12). */
+  processedYearEndDate?: string;
+  /** Yabancı para birimiyle hesap bilgisi (tutarlar bu para birimindedir). */
+  foreignCurrency?: import("../trafficInjury/types.js").ForeignCurrencyInfo;
   finalCompensation: number;
   warnings: string[];
 }

@@ -26,7 +26,7 @@ export function guaranteeRecourseReportBlocks(r: GuaranteeRecourseResult, opts: 
     kind: "paragraph",
     text: r.claimantIsInsurer
       ? `Davacı sigorta şirketinin (${r.claimantName}) yaptığı ödemeler, önce zarar görenin yukarıda hesaplanan zararıyla, sonra poliçenin kişi başı teminat limitiyle karşılaştırılmıştır. Hesaplanan zararı ya da limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır. Faiz limite dahil edilmemiştir.`
-      : "Davacı Güvence Hesabının yaptığı ödemeler, önce zarar görenin yukarıda hesaplanan zararıyla, sonra kaza tarihindeki zorunlu mali sorumluluk sigortası kişi başı teminat limitiyle karşılaştırılmıştır. Hesaplanan zararı ya da limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır. Faiz limite dahil edilmemiştir.",
+      : `Davacı Güvence Hesabının yaptığı ödemeler, önce zarar görenin yukarıda hesaplanan zararıyla, sonra ${r.limitBasis === "CALCULATION" ? "hesap" : "kaza"} tarihindeki zorunlu mali sorumluluk sigortası kişi başı teminat limitiyle karşılaştırılmıştır. Hesaplanan zararı ya da limiti aşan kısım, ödeme tarihi sırasıyla son ödemelerden düşülerek rücu hesabından çıkarılmıştır. Faiz limite dahil edilmemiştir.`,
   });
   if (r.reason) {
     blocks.push({
@@ -44,7 +44,7 @@ export function guaranteeRecourseReportBlocks(r: GuaranteeRecourseResult, opts: 
     )
   );
 
-  blocks.push({ kind: "subheading", text: r.claimantIsInsurer ? "Teminat limiti kontrolü (poliçenin kişi başı limiti)" : "Teminat limiti kontrolü (kaza tarihindeki kişi başı limit)" });
+  blocks.push({ kind: "subheading", text: r.claimantIsInsurer ? "Teminat limiti kontrolü (poliçenin kişi başı limiti)" : `Teminat limiti kontrolü (${r.limitBasis === "CALCULATION" ? "hesap" : "kaza"} tarihindeki kişi başı limit)` });
   blocks.push(
     table(
       ["Ödeme türü", "Kişi başı limit", "Limit öncesi toplam", "Limiti aşan", "Hesaba alınan"],

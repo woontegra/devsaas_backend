@@ -36,7 +36,8 @@ export const AGI_PERIODS: AgiPeriod[] = [
 /** AGİ'nin uygulandığı son gün. */
 export const AGI_LAST_DATE = "2021-12-31";
 
-export type AgiMaritalStatus = "SINGLE" | "MARRIED_SPOUSE_WORKING" | "MARRIED_SPOUSE_NOT_WORKING";
+/** NO_AGI: AGİ eklenmez (ev hanımı / hiç çalışmayan) — 31.12.2021 ve öncesi AGİ hariç net asgari ücret. */
+export type AgiMaritalStatus = "SINGLE" | "MARRIED_SPOUSE_WORKING" | "MARRIED_SPOUSE_NOT_WORKING" | "NO_AGI";
 
 export interface AgiFamily {
   maritalStatus: AgiMaritalStatus;
@@ -51,6 +52,7 @@ function periodFor(date: string): AgiPeriod | null {
 export function agiForDate(date: string, family?: AgiFamily | null): number {
   const p = periodFor(date);
   if (!p) return 0;
+  if (family?.maritalStatus === "NO_AGI") return 0;
   const kids = Math.max(0, Math.floor(family?.childCount ?? 0));
   const list = family?.maritalStatus === "MARRIED_SPOUSE_NOT_WORKING" ? p.spouseNotWorking : p.spouseWorking;
   const idx = family ? Math.min(kids, list.length - 1) : 0;

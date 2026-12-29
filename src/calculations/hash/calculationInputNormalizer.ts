@@ -17,12 +17,14 @@ export function normalizeCalculationInput(draft: CalculationDraft): Record<strin
     case "SGK_RECOURSE_INJURY":
     case "GUARANTEE_FUND_INJURY":
     case "GUARANTEE_RECOURSE_INJURY":
+    case "MALPRACTICE_INJURY":
       return normalizeTrafficInjuryInput(draft);
     case "TRAFFIC_DEATH":
     case "WORK_DEATH":
     case "SGK_RECOURSE_DEATH":
     case "GUARANTEE_FUND_DEATH":
     case "GUARANTEE_RECOURSE_DEATH":
+    case "MALPRACTICE_DEATH":
       return normalizeTrafficDeathInput(draft);
     default:
       throw new UnsupportedHashCalculationTypeError(

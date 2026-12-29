@@ -1,3 +1,5 @@
+import { isAgiDisabled, NO_AGI_REPORT_SENTENCE } from "../../calculations/incomeCore.js";
+import { AGI_LAST_DATE } from "../../data/agi.js";
 /**
  * TRAFFIC_DEATH rapor modeli.
  * Yalnızca hesap motorunun ürettiği sonucu ve girdideki kimlik alanlarını biçimler.
@@ -7,6 +9,9 @@ import { guaranteeRecourseConclusionItems } from "../guaranteeRecourseReport.js"
 import { recourseClaimantIsInsurer, recourseClaimantName } from "../../calculations/guaranteeRecourse.js";
 import { funeralAidExplainLines, psdOldLawNote, sgkExplainLines } from "../../calculations/psdRule.js";
 import { deceasedFaultOldLawNote } from "../../calculations/trafficDeath/deceasedFaultNote.js";
+import { isMalpracticeType, mapMalpracticeStrings } from "../malpracticeText.js";
+import { foreignCurrencyNotes, mapCurrencyStrings, reportForeign } from "../foreignCurrencyText.js";
+import { isRearingDeductionSkipped, resolveSupportStartAt18 } from "../../calculations/trafficDeath/supportPeriods/parseContext.js";
 import type { PersonLifeProfile } from "../../calculations/trafficDeath/supportPeriods/personLifeTypes.js";
 import type {
   TrafficDeathCalculationResult,
@@ -26,6 +31,8 @@ import { calendarSpanYmd } from "../../calculations/trafficInjury/dateUtils.js";
 import { responsiblePartyLabel } from "../../calculations/trafficDeathFaultRates.js";
 
 const LIFE_TABLE_LABEL = "TRH 2010";
+const formatDecimalYearsTr = (n: number | null | undefined) =>
+  n == null ? "—" : n.toLocaleString("tr-TR", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 const SHARE_INTRO =
   "Yargıtay 17. Hukuk Dairesinin yerleşik içtihatları doğrultusunda, desteğin vefatından sonra geride kalan eş, anne, baba ve çocuklar yönünden destek payları hesaplanmaktadır. Bu yöntemde desteğin gelirinden 2 payın kendisine, 2 payın sağ kalan eşe, anne, baba ve çocukların her birine ise 1’er pay ayrılması esas alınmaktadır. Destek görenlerden birinin destek süresinin sona ermesi halinde pay dağılımı yeniden yapılmakta ve sonraki dönem için yeni destek oranları belirlenmektedir.";
@@ -178,6 +185,8 @@ export interface TrafficDeathReportModel {
   increaseRatePercent: number;
   educationExpenseSummary: ReportGrid | null;
   educationExpenseNote: string | null;
+  /** Kazadan sonra doğan çocuk notları */
+  bornAfterNotes: string[];
   lossCalculation: ReportGrid;
   lossInsurance: ReportGrid;
   /** Peşin sermaye değeri mahsubunun ara adımları (hak sahibi başına) */
@@ -440,7 +449,9 @@ export function trafficDeathReportFilename(draft: TrafficDeathDraft, ext: "docx"
           ? "Guvence_Rucu"
         : draft.calculationType === "WORK_DEATH"
           ? "Is_Kazasi"
-          : "Trafik_Kazasi";
+          : draft.calculationType === "MALPRACTICE_DEATH"
+            ? "Tibbi_Hata"
+            : "Trafik_Kazasi";
   return `${prefix}_Destekten_Yoksun_Kalma_Raporu_${safe || "hesap"}.${ext}`;
 }
 
@@ -473,6 +484,14 @@ export function buildTrafficDeathReportModel(
     ],
     ["Kaza Tarihi", eventDate],
     ["Hesap Tarihi", calculationDate],
+    ...(result.processedYearEndDate
+      ? ([
+          [
+            "İşlemiş Dönem Sonu",
+            `Hesap tarihindeki yılın asgari ücreti belli olduğundan işlemiş dönem ${formatDateIso(result.processedYearEndDate)} tarihine kadar hesaplanmıştır.`,
+          ],
+        ] as Array<[string, string]>)
+      : []),
     ["Müteveffa", deceasedName],
     ...(draft.calculationType === "SGK_RECOURSE_DEATH" ? ([["Davacı", "Sosyal Güvenlik Kurumu (SGK)"]] as Array<[string, string]>) : []),
     ...(draft.calculationType === "GUARANTEE_FUND_DEATH" ? ([["Davalı", "Güvence Hesabı"]] as Array<[string, string]>) : []),
@@ -486,7 +505,18 @@ export function buildTrafficDeathReportModel(
   if (caseNumber) metaRows.push(["Dosya No", caseNumber]);
   metaRows.push(["Rapor Tarihi", todayTr(now)]);
 
-  const summary = `${eventDate} tarihinde meydana gelen ${isWork ? "iş kazası" : "trafik kazası"} nedeniyle vefat eden ${deceasedName} yönünden destekten yoksun kalma tazminatı hesabı ${calculationDate} tarihi itibarıyla, ${LIFE_TABLE_LABEL} yaşam tablosu esas alınarak yapılmıştır.`;
+  // Bakiye ömür elle girildiyse (ör. yabancı ülke yaşam tablosu) raporda TRH 2010 yerine kaynağı yazılır.
+  const deceasedManual = deceasedLife?.manualLife === true;
+  const deceasedManualSource = deceasedLife?.manualLifeSource?.trim() || "kullanıcı tarafından girilen bakiye ömür";
+  const anyClaimantManual = lives.some((l) => l.role !== "DECEASED" && l.manualLife === true);
+  const lifeTableText = deceasedManual
+    ? `müteveffa için ${deceasedManualSource}${anyClaimantManual ? ", hak sahipleri için tabloda belirtilen kaynaklar" : `, hak sahipleri için ${LIFE_TABLE_LABEL}`}`
+    : anyClaimantManual
+      ? `${LIFE_TABLE_LABEL} (bazı hak sahipleri için tabloda belirtilen kaynaklar)`
+      : LIFE_TABLE_LABEL;
+  const summary = deceasedManual || anyClaimantManual
+    ? `${eventDate} tarihinde meydana gelen ${isWork ? "iş kazası" : "trafik kazası"} nedeniyle vefat eden ${deceasedName} yönünden destekten yoksun kalma tazminatı hesabı ${calculationDate} tarihi itibarıyla, bakiye ömür bakımından ${lifeTableText} esas alınarak yapılmıştır.`
+    : `${eventDate} tarihinde meydana gelen ${isWork ? "iş kazası" : "trafik kazası"} nedeniyle vefat eden ${deceasedName} yönünden destekten yoksun kalma tazminatı hesabı ${calculationDate} tarihi itibarıyla, ${LIFE_TABLE_LABEL} yaşam tablosu esas alınarak yapılmıştır.`;
 
   const deceasedRows: Array<[string, string]> = [["Ad Soyad", deceasedName]];
   if (draft.deceased.birthDate) deceasedRows.push(["Doğum Tarihi", formatDateIso(draft.deceased.birthDate)]);
@@ -521,6 +551,12 @@ export function buildTrafficDeathReportModel(
       }),
     ]);
   }
+  if (deceasedLife?.manualLife === true) {
+    deceasedRows.push([
+      "Bakiye Ömür Kaynağı",
+      `${deceasedManualSource} esas alınarak ${formatDecimalYearsTr(deceasedLife.remainingLifetime.decimalYears)} yıl kabul edilmiştir (elle girildi).`,
+    ]);
+  }
   if (deceasedLife?.probableLifeEndDate) {
     deceasedRows.push(["Muhtemel Yaşam Sonu Tarihi", formatDateIso(deceasedLife.probableLifeEndDate)]);
   }
@@ -532,7 +568,7 @@ export function buildTrafficDeathReportModel(
   }
   deceasedRows.push(
     ["Müteveffa Kusur Oranı", formatPercent(result.deceasedFaultRate)],
-    ["Kullanılan Yaşam Tablosu", LIFE_TABLE_LABEL]
+    ["Kullanılan Yaşam Tablosu", deceasedManual ? `Elle girildi: ${deceasedManualSource}` : LIFE_TABLE_LABEL]
   );
 
   const incomeRows: Array<[string, string]> = [
@@ -541,7 +577,7 @@ export function buildTrafficDeathReportModel(
     ["Hesap tarihindeki aylık net gelir", formatMoney(result.resolvedIncome.monthlyNetAtCalculation)],
     ["Hesap tarihindeki günlük net gelir", formatMoney(result.resolvedIncome.dailyNetAtCalculation)],
   ];
-  if (result.resolvedIncome.eventDateMinWage != null) {
+  if (result.resolvedIncome.eventDateMinWage != null && !result.foreignCurrency) {
     incomeRows.push(["Kaza tarihindeki asgari ücret", formatMoney(result.resolvedIncome.eventDateMinWage)]);
   }
   if (incomeMode === "periods") {
@@ -549,10 +585,13 @@ export function buildTrafficDeathReportModel(
     rows.forEach((r, i) => {
       incomeRows.push([
         `${i + 1}. dönem`,
-        `${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (${r.amountKind === "gross" ? "brüt, nete çevrildi" : "net"})`,
+        result.foreignCurrency
+          ? `${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (net)`
+          : `${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (${r.amountKind === "gross" ? "brüt, nete çevrildi" : "net"})`,
       ]);
     });
-    incomeRows.push([
+    if (result.foreignCurrency) incomeRows.push(["Açıklama", "Girilen dönemlerde bu ücretler doğrudan kullanılmış; ilk dönemden önceki tarihlerde ilk dönemin, son dönemden sonra (işleyecek aktif dönem dahil) son dönemin tutarı sabit olarak kullanılmıştır. Pasif dönemde girilen pasif dönem aylık geliri esas alınmıştır."]);
+    else incomeRows.push([
       "Açıklama",
       "Girilen dönemlerde bu ücretler doğrudan kullanılmış; girilmeyen tarihlerde ve son dönemden sonra son dönemin asgari ücrete oranı (katsayı) uygulanmıştır. Brüt tutarlar o ayın SGK primi, işsizlik primi, gelir vergisi ve damga vergisi düşülerek nete çevrilmiştir. 31.12.2021 ve öncesi dönemlerde tutarlar AGİ hariçtir; AGİ ayrıca eklenmiştir.",
     ]);
@@ -575,6 +614,11 @@ export function buildTrafficDeathReportModel(
     }
   }
 
+  if (isAgiDisabled(draft.accidentIncome?.agiFamily) && !!draft.common.eventDate && draft.common.eventDate <= AGI_LAST_DATE) {
+    for (const row of incomeRows) row[1] = row[1].replaceAll("AGİ ayrıca eklenmiştir", "AGİ eklenmemiştir");
+    incomeRows.push(["AGİ", NO_AGI_REPORT_SENTENCE.replace("Zarar görenin", "Müteveffanın")]);
+  }
+
   const faultRows: Array<[string, string]> = [["Müteveffa", formatPercent(result.deceasedFaultRate)]];
   for (const party of draft.responsibleParties ?? []) {
     faultRows.push([responsiblePartyLabel(party, draft.responsibleParties ?? [], FAULT_TYPE_LABELS), formatPercent(party.faultRatio)]);
@@ -589,17 +633,30 @@ export function buildTrafficDeathReportModel(
   const beneficiariesById = new Map(draft.beneficiaries.map((row) => [row.id, row]));
   const claimantLifeRows: string[][] = [];
   const claimantSupportRows: string[][] = [];
+  const bornAfterNotes: string[] = [];
+  const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
   for (const life of lives) {
     if (life.role === "DECEASED") continue;
     const beneficiary = beneficiariesById.get(life.personId);
     const name = beneficiary?.fullName?.trim() || ROLE_LABEL[life.role] || life.personId;
     const relation = beneficiary ? RELATION_LABEL[beneficiary.relation] ?? beneficiary.relation : ROLE_LABEL[life.role] ?? life.role;
+    const bornAfter = life.bornAfterAnchor === true;
+    if (life.manualLife === true) {
+      bornAfterNotes.push(
+        `${name} için bakiye ömür, ${life.manualLifeSource?.trim() || "kullanıcı tarafından girilen değer"} esas alınarak ${formatDecimalYearsTr(life.remainingLifetime.decimalYears)} yıl kabul edilmiştir.`
+      );
+    }
+    if (bornAfter) {
+      bornAfterNotes.push(
+        `${name}, kazadan (${eventDate}) ${dayDiff(draft.common.eventDate, life.birthDate)} gün sonra doğmuştur; doğum tarihinden itibaren pay hesabına girer.`
+      );
+    }
     claimantLifeRows.push([
       name,
       statusLabel(beneficiary?.claimantStatus),
       relation,
       formatDateIso(life.birthDate),
-      calendarAge(life.ageAtAccident),
+      bornAfter ? "Kazadan sonra doğdu" : calendarAge(life.ageAtAccident),
       calendarAge(calendarSpanYmd(life.birthDate, draft.common.calculationDate)),
       formatTrhYmd({
         year: life.remainingLifetime.years,
@@ -609,7 +666,7 @@ export function buildTrafficDeathReportModel(
     ]);
     claimantSupportRows.push([
       claimantLabel(name, relation),
-      eventDate,
+      bornAfter ? formatDateIso(life.birthDate) : eventDate,
       formatDateIso(life.supportEndDate),
       formatDateIso(life.effectiveSupportEndDate),
     ]);
@@ -842,10 +899,33 @@ export function buildTrafficDeathReportModel(
       }
     : null;
 
-  const educationExpenseNote =
+  // Kaza tarihinde 18 yaş altı müteveffa için kullanıcı seçimleri (yalnız varsayılan değiştirildiyse yazılır).
+  const supportStartAt18 = resolveSupportStartAt18(draft);
+  const rearingSkipped = isRearingDeductionSkipped(draft);
+  const childChoiceNote = [
+    supportStartAt18
+      ? `Müteveffanın ailesine desteği, 18 yaşını doldurduğu ${formatDateIso(supportStartAt18)} tarihinden itibaren hesaplanmış; bu tarihten önceki dönemde destek hesaplanmamıştır.`
+      : null,
+    rearingSkipped ? "Yetiştirme gideri tazminattan düşülmemiştir." : null,
+    // Öğrenci için "18 yaşına kadar" seçildi ama 18 yaş kazadan önce geçmişse.
+    !rearingSkipped &&
+    draft.educationExpenseDeduction?.rearingEndAt18 === true &&
+    ["preschool", "primary", "middle", "high", "university", "postgraduate"].includes(draft.deceasedFamilyInfo?.educationStatus ?? "") &&
+    !result.educationExpenseDeduction
+      ? "Yetiştirme giderinin 18 yaşını doldurduğu tarihte bittiği kabul edilmiş; bu tarih kazadan önce olduğundan yetiştirme gideri düşülmemiştir."
+      : null,
+    // "Diğer (özel bakıma muhtaç)" seçildiyse hesabı değiştirmeyen not.
+    draft.deceasedFamilyInfo?.educationStatus === "other"
+      ? "Özel bakıma muhtaç çocuğun destek olup olamayacağı dosyanın durumuna göre değerlendirilmelidir."
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const educationExpenseNoteBase =
     educationReady
       ? [
-          `Kaza: ${formatDateIso(educationExpenseResult!.startDate)} · Hesap: ${formatDateIso(educationExpenseResult!.calculationDate)} · Öğrenim bitiş: ${formatDateIso(educationExpenseResult!.endDate)}.`,
+          `Kaza: ${formatDateIso(educationExpenseResult!.startDate)} · Hesap: ${formatDateIso(educationExpenseResult!.calculationDate)} · ${educationExpenseResult!.endIsAge18 ? "18 yaşını doldurduğu tarih" : "Öğrenim bitiş"}: ${formatDateIso(educationExpenseResult!.endDate)}.`,
           educationExpensePast
             ? "İşlemiş dönem: tarihsel net asgari ücret / 30 × gün × %5 (anne ve baba ayrı)."
             : null,
@@ -859,6 +939,7 @@ export function buildTrafficDeathReportModel(
       : educationExpenseResult?.status === "INVALID_RANGE"
         ? "Öğrenimin bitirileceği tarih kaza tarihinden önce olduğu için (veya kaza/hesap tarihi geçersiz) yetiştirme gideri hesaplanmamıştır."
         : null;
+  const educationExpenseNote = [childChoiceNote, educationExpenseNoteBase].filter(Boolean).join(" ") || null;
 
   const insurance: InsurancePaymentBlock[] = result.claimantLosses.flatMap((row) => {
     const name = withStatus(row);
@@ -901,10 +982,12 @@ export function buildTrafficDeathReportModel(
   const hasWorkPayments = (result.updatedWorkPaymentTotal ?? 0) > 0;
   const noCasco = draft.calculationType === "GUARANTEE_FUND_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
   const grInsurer = draft.calculationType === "GUARANTEE_RECOURSE_DEATH" && recourseClaimantIsInsurer(draft.guaranteeRecourse);
+  const noZmtsColumn = isMalpracticeType(draft.calculationType);
   const lossInsuranceRows = result.claimantLosses.map((row) => [
     withStatus(row),
     formatMoney(row.capitalValueDeduction ?? 0),
-    formatMoney(row.updatedZmtsPaymentAmount),
+    // Tıbbi Hata sayfasında ZMTS yoktur; sütun gösterilmez.
+    ...(noZmtsColumn ? [] : [formatMoney(row.updatedZmtsPaymentAmount)]),
     ...(noCasco ? [] : [formatMoney(row.updatedCascoPaymentAmount)]),
     ...(hasWorkPayments ? [formatMoney(row.updatedWorkPaymentAmount ?? 0)] : []),
     row.lossAfterInsurancePayments == null ? "—" : formatMoney(row.lossAfterInsurancePayments),
@@ -1083,7 +1166,7 @@ export function buildTrafficDeathReportModel(
     "olarak hesaplanmıştır.",
   ];
 
-  return {
+  const model: TrafficDeathReportModel = {
     titleLines: [
       isSgk ? "SGK RÜCU — İŞ KAZASI NEDENİYLE" : isWork ? "İŞ KAZASI NEDENİYLE" : "TRAFİK KAZASI NEDENİYLE",
       "DESTEKTEN YOKSUN KALMA TAZMİNATI",
@@ -1104,6 +1187,7 @@ export function buildTrafficDeathReportModel(
       columns: ["Hak Sahibi", "Destek Başlangıcı", "Destek Sonu", "Hesapta Esas Alınan Destek Sonu"],
       rows: claimantSupportRows,
     },
+    bornAfterNotes,
     shareIntro: SHARE_INTRO,
     shareDistribution: {
       columns: shareColumns,
@@ -1137,9 +1221,11 @@ export function buildTrafficDeathReportModel(
       insurance.length === 0
         ? noCasco
           ? `Hak sahibine bağlı ${grInsurer ? "sigorta şirketi" : "Güvence Hesabı"} ödemesi bulunmamaktadır.`
-          : "Hak sahibine bağlı ZMTS veya kasko ödemesi bulunmamaktadır."
+          : isMalpracticeType(draft.calculationType)
+            ? "Hak sahibine bağlı mesleki sorumluluk sigortası ödemesi bulunmamaktadır."
+            : "Hak sahibine bağlı ZMTS veya kasko ödemesi bulunmamaktadır."
         : null,
-    insuranceHeading: noCasco ? (grInsurer ? "9. SİGORTA ŞİRKETİ ÖDEMELERİ MAHSUP HESABI" : "9. GÜVENCE HESABI ÖDEMELERİ MAHSUP HESABI") : "9. SİGORTA VE KASKO MAHSUP HESABI",
+    insuranceHeading: isMalpracticeType(draft.calculationType) ? "9. MESLEKİ SORUMLULUK SİGORTASI MAHSUP HESABI" : noCasco ? (grInsurer ? "9. SİGORTA ŞİRKETİ ÖDEMELERİ MAHSUP HESABI" : "9. GÜVENCE HESABI ÖDEMELERİ MAHSUP HESABI") : "9. SİGORTA VE KASKO MAHSUP HESABI",
     educationExpensePast,
     educationExpenseFuture,
     increaseRatePercent: result.increaseRatePercent ?? 10,
@@ -1185,7 +1271,7 @@ export function buildTrafficDeathReportModel(
       columns: [
         "Hak Sahibi",
         "Peşin Sermaye Değeri (mahsup edilen)",
-        noCasco && !grInsurer ? "Güvence Hesabından Ödenen" : "Sigorta Şirketinden Ödenen",
+        ...(noZmtsColumn ? [] : [noCasco && !grInsurer ? "Güvence Hesabından Ödenen" : "Sigorta Şirketinden Ödenen"]),
         ...(noCasco ? [] : ["Kasko Şirketinden Ödenen"]),
         ...(hasWorkPayments ? ["İş Kazası Sigortasından Ödenen"] : []),
         "Mahsup Sonrası Kalan Zarar",
@@ -1197,7 +1283,7 @@ export function buildTrafficDeathReportModel(
           formatMoney(
             Math.round(result.claimantLosses.reduce((s, r) => s + (r.capitalValueDeduction ?? 0), 0) * 100) / 100
           ),
-          formatMoney(result.updatedZmtsPaymentTotal),
+          ...(noZmtsColumn ? [] : [formatMoney(result.updatedZmtsPaymentTotal)]),
           ...(noCasco ? [] : [formatMoney(result.updatedCascoPaymentTotal)]),
           ...(hasWorkPayments ? [formatMoney(result.updatedWorkPaymentTotal ?? 0)] : []),
           formatMoney(result.totalAfterClaimantInsurance),
@@ -1232,4 +1318,13 @@ export function buildTrafficDeathReportModel(
     conclusionLines,
     closing: `Yukarıda açıklanan hesaplama esasları ve indirimler doğrultusunda, ${calculationDate} tarihi itibarıyla hak sahiplerinin destekten yoksun kalma tazminatı yukarıdaki tabloda gösterildiği şekilde hesaplanmıştır.`,
   };
+  // Tıbbi Hata sayfası: rapor aynı, yalnız kelimeler değişir (kaza → olay, davalı adları).
+  const mappedModel = isMalpracticeType(draft.calculationType) ? mapMalpracticeStrings(model) : model;
+  // Yabancı para birimiyle hesap: TL simgesi seçilen para birimine çevrilir, gelir notuna kur notu eklenir.
+  const fx = reportForeign(draft);
+  if (!fx) return mappedModel;
+  const conv = mapCurrencyStrings(mappedModel, fx.symbol);
+  const rawLimit = draft.zmtsGarame?.personLimit;
+  const limitForeign = typeof rawLimit === "number" && rawLimit > 0 && fx.rate ? Math.round((rawLimit / fx.rate) * 100) / 100 : null;
+  return { ...conv, incomeNote: [conv.incomeNote, ...foreignCurrencyNotes(fx, limitForeign)].join(" ") };
 }

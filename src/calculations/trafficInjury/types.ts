@@ -88,6 +88,9 @@ export interface LifeExpectancyInfo {
   lifeExpectancyYmd: Trh2010LifeEntry;
   probableLifeEndDate: string | null;
   passivePhaseStartDate: string | null;
+  /** Bakiye ömür elle girildiyse kaynağı (TRH 2010 kullanılmadı). */
+  manualLifeSource?: string;
+  manualLife?: boolean;
 }
 
 export interface LegalInterestSegment {
@@ -160,6 +163,20 @@ export interface TrafficInjuryCalculationResult {
   futurePeriods: TrafficInjuryPeriodRow[];
   /** Askerlik dönemi (hesap yapılmaz). Yoksa null; eski sonuçlarda yoktur. */
   militaryPeriod?: { startDate: string; endDate: string } | null;
+  /** "18 yaşından başlat" seçildiyse sürekli iş göremezliğin başladığı 18. doğum günü. */
+  permanentStartAt18Date?: string;
+  /** Yaralanan kazadan sonra vefat ettiyse vefat tarihi (zarar bu tarihte biter). */
+  injuredDeathDate?: string;
+  /** "İşlemiş dönemi yıl sonuna kadar uzat" uygulandıysa işlemiş dönem sonu (31.12). */
+  processedYearEndDate?: string;
+  /** ZMTS kişi başı limit kontrolü (davalılarda ZMTS sigortacısı varsa) */
+  zmtsLimitCheck?: import("./zmtsLimitCheck.js").ZmtsLimitCheck;
+  /** Yabancı para birimiyle hesap bilgisi (tutarlar bu para birimindedir). */
+  foreignCurrency?: ForeignCurrencyInfo;
+  /** "18 yaş altı çocuk için geçici iş göremezlik hesaplanmasın" seçildi; rapor günleri maluliyet oranıyla hesaplandı. */
+  temporaryIncapacitySkippedUnder18?: boolean;
+  /** Rapor günleri hiç hesaplanmadı ("boş bırak"). */
+  temporaryIncapacityBlankUnder18?: boolean;
   temporaryIncapacityTotal: number;
   processedPermanentTotal: number;
   futurePermanentTotal: number;
@@ -230,4 +247,15 @@ export interface FuturePeriodSegment {
   /** Takvim yılına göre KN dönemi (1-tabanlı) — KN = 1,10 ^ periodIndex */
   periodIndex: number;
   phase: FuturePeriodPhase;
+}
+
+export interface ForeignCurrencyInfo {
+  code: "EUR" | "USD" | "GBP";
+  symbol: string;
+  name: string;
+  /** 1 yabancı para = rate TL */
+  rate: number | null;
+  rateDate: string;
+  rateAuto: boolean;
+  passiveMonthly: number;
 }

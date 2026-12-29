@@ -69,6 +69,8 @@ export interface GuaranteeRecourseBlock {
     target?: string;
   }>;
   teminat?: { bodilyLimit?: number; healthLimit?: number };
+  /** Kişi başı limit hangi tarihe göre: kaza tarihi (varsayılan) ya da hesap tarihi */
+  limitBasis?: "ACCIDENT" | "CALCULATION";
   garame?: { enabled?: boolean; bodily?: GuaranteeGarameInput; health?: GuaranteeGarameInput };
   /** Tamamı (varsayılan) ya da davalıların kusuru oranında */
   mode?: "FULL" | "FAULT";
@@ -142,6 +144,9 @@ export interface GuaranteeRecourseResult {
   endDate: string;
   /** Zarar kalemi bazında: ödenen, gerçek zarar, aşan */
   losses: Array<{ target: string; label: string; loss: number; paidTotal: number; excess: number; countedTotal: number }>;
+  /** Kişi başı limitin alındığı tarih türü ve tarihi */
+  limitBasis: "ACCIDENT" | "CALCULATION";
+  limitBasisDate: string;
   /** Limit türü bazında: kişi başı limit, garame, aşan */
   teminat: Array<{
     kind: GuaranteeKind;
@@ -293,7 +298,10 @@ export function calculateGuaranteeRecourse(
   const afterLoss = (i: number) => money(amounts[i]! - (lossExcess.get(i) ?? 0));
 
   // 2) Teminat limiti ve garame (limit türü bazında)
-  const tableLimit = ctx.eventDate ? zmtsPersonLimitAt(ctx.eventDate) : null;
+  const limitBasis: "ACCIDENT" | "CALCULATION" = b.limitBasis === "CALCULATION" ? "CALCULATION" : "ACCIDENT";
+  const limitBasisDate = limitBasis === "CALCULATION" ? ctx.calculationDate : ctx.eventDate;
+  const basisWord = limitBasis === "CALCULATION" ? "hesap tarihindeki" : "kaza tarihindeki";
+  const tableLimit = limitBasisDate ? zmtsPersonLimitAt(limitBasisDate) : null;
   const limitExcess = new Map<number, number>();
   const teminat: GuaranteeRecourseResult["teminat"] = [];
   for (const k of ["BODILY", "HEALTH"] as GuaranteeKind[]) {
@@ -326,12 +334,12 @@ export function calculateGuaranteeRecourse(
         excess = money(excess + c);
       }
       if (excess > 0) {
-        const which = gCap != null && gCap === cap ? `garame payını (${tl(cap)})` : `kaza tarihindeki kişi başı teminat limitini (${tl(cap)})`;
+        const which = gCap != null && gCap === cap ? `garame payını (${tl(cap)})` : `${basisWord} kişi başı teminat limitini (${tl(cap)})`;
         warnings.push(`${GUARANTEE_KIND_LABEL[k]} ödemelerinin hesaba alınan toplamı (${tl(totalBeforeLimit)}) ${which} aşıyor; aşan ${tl(excess)} rücu hesabından çıkarıldı.`);
       }
     }
     if (limit == null) {
-      warnings.push(`Kaza tarihindeki kişi başı teminat limiti bulunamadı (${GUARANTEE_KIND_LABEL[k].toLocaleLowerCase("tr-TR")}); kişi başı limit kontrolü yapılmadı.`);
+      warnings.push(`${basisWord.charAt(0).toLocaleUpperCase("tr-TR")}${basisWord.slice(1)} kişi başı teminat limiti bulunamadı (${GUARANTEE_KIND_LABEL[k].toLocaleLowerCase("tr-TR")}); kişi başı limit kontrolü yapılmadı.`);
     }
     teminat.push({ kind: k, limit, limitSource, ...(garame ? { garame } : {}), cap, totalBeforeLimit, excess, countedTotal: money(totalBeforeLimit - excess) });
   }
@@ -392,6 +400,8 @@ export function calculateGuaranteeRecourse(
     lawsuitDate: fromLawsuit ? b.interest?.lawsuitDate : undefined,
     endDate,
     losses,
+    limitBasis,
+    limitBasisDate,
     teminat,
     payments,
     paidTotal: money(payments.reduce((s, p) => s + p.amount, 0)),

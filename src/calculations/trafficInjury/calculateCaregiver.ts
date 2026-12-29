@@ -1,5 +1,6 @@
 import { NET_MIN_WAGE_PERIODS } from "../../data/netMinWage.js";
 import { getGrossMinWageForDate } from "../../data/grossMinWage.js";
+import { convertTlAmount, resolveForeignCurrency } from "../foreignCurrency.js";
 import type { CaregiverExpenseRow, TrafficInjuryDraft } from "../types.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "./dayCount360.js";
@@ -51,7 +52,9 @@ export function activeCaregiverRow(draft: TrafficInjuryDraft): CaregiverExpenseR
 export function calculateCaregiver(
   draft: TrafficInjuryDraft,
   probableLifeEndDate: string | null,
-  warnings: string[]
+  warnings: string[],
+  /** Yaralanan vefat ettiyse vefat tarihi: bakıcı gideri bu tarihi geçmez. */
+  injuredDeathDate: string | null = null
 ): CaregiverResult | null {
   const row = activeCaregiverRow(draft);
   if (!row) return null;
@@ -73,7 +76,8 @@ export function calculateCaregiver(
     // Gün: takvimden sayılır (hastane raporu gibi). Ay: takvim ayı (30/360 düzeni).
     computedEnd = days ? (durationType === "DAY" ? addDaysIso(startDate, days - 1) : addActuarialDays360(startDate, days)) : null;
   }
-  const endDate = row.endDate || computedEnd;
+  const rawEndDate = row.endDate || computedEnd;
+  const endDate = rawEndDate && injuredDeathDate && injuredDeathDate < rawEndDate ? injuredDeathDate : rawEndDate;
   if (!startDate || !endDate || startDate > endDate) {
     warnings.push("Bakıcı gideri: başlangıç/bitiş tarihi bulunamadığı için hesaplanmadı.");
     return null;
@@ -88,16 +92,19 @@ export function calculateCaregiver(
     return period ? overrides.get(period.startDate) ?? null : null;
   };
 
+  // Yabancı para birimiyle hesap: bakıcı gideri Türk brüt asgari ücretiyle bulunur, kurla çevrilir.
+  // Kullanıcının kendi girdiği aylık ücret (custom) zaten o para birimindedir.
+  const fxRate = resolveForeignCurrency(draft)?.rate ?? null;
   const monthlyFor = (date: string): number => {
     if (wageMode === "custom") return customMonthlyWage ?? 0;
     const ov = overrideFor(date);
-    if (ov != null) return ov;
+    if (ov != null) return convertTlAmount(ov, fxRate);
     const w = getGrossMinWageForDate(date);
     if (w == null) {
       warnings.push(`Bakıcı gideri: ${date} için brüt asgari ücret bulunamadı.`);
       return 0;
     }
-    return w;
+    return convertTlAmount(w, fxRate);
   };
 
   // Ay seçildiyse süre ay olarak hesaplanır: aylık ücret × ay (ay = gün / 30).

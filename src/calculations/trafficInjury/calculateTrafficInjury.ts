@@ -5,7 +5,9 @@ import { calculateGuaranteeRecourse } from "../guaranteeRecourse.js";
 import { isWorkCalculationType } from "../types.js";
 import { applyFault } from "./applyFault.js";
 import { buildFuturePeriods } from "./buildFuturePeriods.js";
-import { buildProcessedWindow } from "./buildProcessedPeriods.js";
+import { buildProcessedWindow, resolveProcessedYearEnd } from "./buildProcessedPeriods.js";
+import { calculateZmtsLimitCheck } from "./zmtsLimitCheck.js";
+import { convertPaymentRecords, resolveForeignCurrency } from "../foreignCurrency.js";
 import { calculateFuturePermanent } from "./calculateFuturePermanent.js";
 import { calculateProcessedPermanent } from "./calculateProcessedPermanent.js";
 import { calculateTemporaryIncapacity, resolveTemporaryIncapacityGapIgnored } from "./calculateTemporaryIncapacity.js";
@@ -14,7 +16,14 @@ import { resolveIncome } from "./resolveIncome.js";
 import { resolveLifeExpectancy } from "./resolveLifeExpectancy.js";
 import { calculateInsuranceDeductions } from "./calculateInsuranceDeductions.js";
 import { calculateCaregiver } from "./calculateCaregiver.js";
-import { excludeRangeFromFutureSegments, resolveInjuryMilitaryRange } from "./injuryMilitary.js";
+import {
+  excludeRangeFromFutureSegments,
+  isTemporaryIncapacityBlankUnder18,
+  isTemporaryIncapacitySkippedUnder18,
+  resolveInjuredDeathDate,
+  resolveInjuryMilitaryRange,
+  resolveInjuryPre18Range,
+} from "./injuryMilitary.js";
 import { roundMoney } from "./money.js";
 import { increaseRateFor } from "./knFormat.js";
 import type { OtherExpenseRow, TrafficInjuryCalculationResult } from "./types.js";
@@ -27,7 +36,18 @@ function sumPsd(documents: TrafficInjuryDraft["capitalValueDocuments"]): number 
   );
 }
 
-export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjuryCalculationResult {
+export function calculateTrafficInjury(rawInput: TrafficInjuryDraft): TrafficInjuryCalculationResult {
+  // Yabancı para birimiyle hesap: TL girilen sigorta şirketi ödemeleri ve limitleri kurla çevrilir.
+  const fx = resolveForeignCurrency(rawInput);
+  const input: TrafficInjuryDraft =
+    fx?.rate
+      ? {
+          ...rawInput,
+          zmtsPayments: convertPaymentRecords(rawInput.zmtsPayments, fx.rate) ?? [],
+          cascoPayments: convertPaymentRecords(rawInput.cascoPayments, fx.rate) ?? [],
+          ...(rawInput.workInsurerPayments ? { workInsurerPayments: convertPaymentRecords(rawInput.workInsurerPayments, fx.rate) } : {}),
+        }
+      : rawInput;
   // Güvence Hesabı dosyalarında kasko şirketi yoktur; eski kayıtlarda kalmış kasko ödemesi hesaba girmez.
   // Güvence Hesabı rücu dosyalarında sigorta şirketi yoktur; sigorta ödemeleri hesaba girmez.
   const draft: TrafficInjuryDraft =
@@ -39,12 +59,22 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
   assertDisabilityStartDateForCalculation(draft);
   const warnings: string[] = [];
 
-  const life = resolveLifeExpectancy(draft);
-  const income = resolveIncome(draft, warnings, life.passivePhaseStartDate);
-  const processedWindow = buildProcessedWindow(draft);
+  // Seçimlik: işlemiş dönem hesap tarihinin yılı sonuna kadar uzatılırsa zarar hesabında (işlemiş/işleyecek sınırı,
+  // işleyecek dönem başlangıcı ve baz ücret) hesap tarihi yerine 31.12 kullanılır. Ödemelerin güncellenmesi hesap tarihinde kalır.
+  const processedYearEnd = resolveProcessedYearEnd(draft.common, draft.processedPeriodEndDate);
+  if (draft.common.extendProcessedToYearEnd === true && !processedYearEnd && !draft.processedPeriodEndDate) {
+    warnings.push("İşlemiş dönem yıl sonuna uzatılamadı: hesap yılının yıl sonu asgari ücreti tabloda yok.");
+  }
+  const lossDraft: TrafficInjuryDraft = processedYearEnd
+    ? { ...draft, common: { ...draft.common, calculationDate: processedYearEnd } }
+    : draft;
 
-  const temp = calculateTemporaryIncapacity(draft, processedWindow, income);
-  const processed = calculateProcessedPermanent(draft, processedWindow, income);
+  const life = resolveLifeExpectancy(draft);
+  const income = resolveIncome(lossDraft, warnings, life.passivePhaseStartDate);
+  const processedWindow = buildProcessedWindow(lossDraft);
+
+  const temp = calculateTemporaryIncapacity(lossDraft, processedWindow, income);
+  const processed = calculateProcessedPermanent(lossDraft, processedWindow, income);
 
   const gapIgnored = resolveTemporaryIncapacityGapIgnored(draft);
   const temporaryIncapacityEffectiveRange = gapIgnored
@@ -53,9 +83,22 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
 
   // Askerliğini yapmamış erkekte askerlik dönemi sürekli iş göremezlik hesabından çıkarılır.
   const militaryPeriod = resolveInjuryMilitaryRange(draft);
+  // "18 yaşından başlat" seçiliyse 18 yaş öncesi de sürekli iş göremezlik hesabından çıkarılır.
+  const pre18 = resolveInjuryPre18Range(draft);
+  // Yaralanan vefat ettiyse zarar vefat tarihinde biter: hesap tarihinden önceyse işleyecek dönem yok,
+  // sonraysa işleyecek dönem vefat tarihine kadar.
+  const injuredDeathDate = resolveInjuredDeathDate(draft);
+  const lossEndDate =
+    injuredDeathDate && (!life.probableLifeEndDate || injuredDeathDate < life.probableLifeEndDate)
+      ? injuredDeathDate
+      : life.probableLifeEndDate;
+  const futureEnd = injuredDeathDate && injuredDeathDate <= lossDraft.common.calculationDate ? null : lossEndDate;
   const futureSegments = excludeRangeFromFutureSegments(
-    buildFuturePeriods(draft.common.calculationDate, life.probableLifeEndDate, life.passivePhaseStartDate),
-    militaryPeriod
+    excludeRangeFromFutureSegments(
+      buildFuturePeriods(lossDraft.common.calculationDate, futureEnd, life.passivePhaseStartDate),
+      militaryPeriod
+    ),
+    pre18 ? { startDate: pre18.startDate, endDate: pre18.endDate } : null
   );
   const disabilityRate = draft.disability.permanentDisabilityRate ?? 0;
   const future = calculateFuturePermanent(futureSegments, income, disabilityRate, increaseRateFor(draft.calculationType));
@@ -66,7 +109,7 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
   const processedPermanentTotal = processed.total;
   const futurePermanentTotal = future.total;
 
-  const caregiver = calculateCaregiver(draft, life.probableLifeEndDate, warnings);
+  const caregiver = calculateCaregiver(lossDraft, lossEndDate, warnings, injuredDeathDate);
   const caregiverTotal = caregiver?.total ?? 0;
 
   // Hastane ve yol masrafları: her biri ayrı ayrı davacı kusuru düşülerek nihai tazminata eklenir.
@@ -200,6 +243,12 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
         )
       : undefined;
   const permanentAfterInsurance = insurance.finalCompensationAfterInsurance;
+  // ZMTS kişi başı limit kontrolü: sigortadan istenebilecek tutar.
+  const zmtsLimitCheck = calculateZmtsLimitCheck(draft, {
+    temporaryAfterDeductions: temporaryIncapacityAfterSocialAid,
+    permanentAfterPSD,
+    zmtsPaidUpdated: insurance.zmts.deductionTotal,
+  });
   const otherAfterDeductions = roundMoney(
     temporaryIncapacityAfterSocialAid + caregiverFault.totalAfterFault + otherExpensesAfterFault
   );
@@ -228,6 +277,11 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
     temporaryIncapacityPeriods: temp.rows,
     futurePeriods: future.rows,
     militaryPeriod,
+    ...(pre18 ? { permanentStartAt18Date: pre18.age18Date } : {}),
+    ...(injuredDeathDate ? { injuredDeathDate } : {}),
+    ...(processedYearEnd ? { processedYearEndDate: processedYearEnd } : {}),
+    ...(isTemporaryIncapacitySkippedUnder18(draft) ? { temporaryIncapacitySkippedUnder18: true } : {}),
+    ...(isTemporaryIncapacityBlankUnder18(draft) ? { temporaryIncapacityBlankUnder18: true } : {}),
     temporaryIncapacityTotal,
     processedPermanentTotal,
     futurePermanentTotal,
@@ -287,6 +341,8 @@ export function calculateTrafficInjury(input: TrafficInjuryDraft): TrafficInjury
     temporaryIncapacityEffectiveRange,
     ...(sgkRecourse ? { sgkRecourse } : {}),
     ...(guaranteeRecourse ? { guaranteeRecourse } : {}),
+    ...(zmtsLimitCheck ? { zmtsLimitCheck } : {}),
+    ...(fx ? { foreignCurrency: { code: fx.code, symbol: fx.symbol, name: fx.name, rate: fx.rate, rateDate: fx.rateDate, rateAuto: fx.rateAuto, passiveMonthly: fx.passiveMonthly } } : {}),
     warnings,
   };
 }

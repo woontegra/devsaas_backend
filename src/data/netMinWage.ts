@@ -31,6 +31,7 @@ export const NET_MIN_WAGE_PERIODS: MinWagePeriod[] = [
   { startDate: "2024-01-01", endDate: "2024-12-31", netAmount: 17002.12 },
   { startDate: "2025-01-01", endDate: "2025-12-31", netAmount: 22104.67 },
   { startDate: "2026-01-01", endDate: "2026-12-31", netAmount: 28075.5 },
+  { startDate: "2027-01-01", endDate: "2027-12-31", netAmount: 36521.1 },
 ];
 
 export function getNetMinWageForDate(dateStr: string): number | null {

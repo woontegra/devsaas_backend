@@ -66,7 +66,8 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     { kind: "subheading", text: "4.1 Hak Sahibi ve Yaşam Bilgileri" },
     table(model.claimantLives, NO_RIGHT, [1.35, 0.8, 0.75, 0.95, 1.2, 1.2, 1.2]),
     { kind: "subheading", text: "4.2 Destek Süreleri" },
-    table(model.claimantSupport, NO_RIGHT, [1.6, 1, 1, 1.3])
+    table(model.claimantSupport, NO_RIGHT, [1.6, 1, 1, 1.3]),
+    ...model.bornAfterNotes.map((text) => ({ kind: "paragraph" as const, text, note: true }))
   );
 
   push(
@@ -176,7 +177,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
     }
   }
 
-  push({ kind: "heading", text: model.insuranceHeading ?? "9. SİGORTA VE KASKO MAHSUP HESABI" });
+  push({ kind: "heading", text: model.insuranceHeading ?? (model.titleLines[0]?.startsWith("TIBB") ? "9. MESLEKİ SORUMLULUK SİGORTASI MAHSUP HESABI" : "9. SİGORTA VE KASKO MAHSUP HESABI") });
   if (model.insuranceEmpty) push({ kind: "paragraph", text: model.insuranceEmpty });
   for (const payment of model.insurance) {
     const paymentBlocks: ReportBlock[] = [

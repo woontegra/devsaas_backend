@@ -26,4 +26,9 @@ export interface PersonLifeProfile {
   effectiveSupportEndDate?: string | null;
   /** Ölüm/olay tarihinde destek payına dahil mi (çocuklar için) */
   supportActiveAtAnchor?: boolean;
+  /** Çocuk kazadan (ölümden) sonra doğdu: doğum tarihinden itibaren pay hesabına girer. */
+  bornAfterAnchor?: boolean;
+  /** Bakiye ömür elle girildi (TRH 2010 kullanılmadı); kaynağı. */
+  manualLife?: boolean;
+  manualLifeSource?: string;
 }

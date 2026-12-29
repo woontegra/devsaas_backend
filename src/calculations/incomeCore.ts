@@ -1,4 +1,5 @@
 import { getNetMinWageForDate } from "../data/netMinWage.js";
+import { foreignPeriodAmount } from "./foreignCurrency.js";
 import { getGrossMinWageForDate } from "../data/grossMinWage.js";
 import { computeMonthlyNet, isGrossToNetYearSupported } from "../data/grossToNet.js";
 import { AGI_LAST_DATE, agiBoundaryDates, agiForDate, singleAgiForDate, type AgiFamily } from "../data/agi.js";
@@ -35,11 +36,21 @@ export function netMinWageExAgi(date: string): number | null {
   return date <= AGI_LAST_DATE ? roundMoney(net - singleAgiForDate(date)) : net;
 }
 
+/** "AGİ eklenmesin" seçildi mi (ev hanımı / hiç çalışmayan)? */
+export function isAgiDisabled(raw: unknown): boolean {
+  return !!raw && typeof raw === "object" && (raw as { maritalStatus?: unknown }).maritalStatus === "NO_AGI";
+}
+
+/** Raporda kullanılacak cümle (31.12.2021 ve öncesine düşen dönem varsa). */
+export const NO_AGI_REPORT_SENTENCE =
+  "Zarar görenin çalışmadığı (ev hanımı) kabul edildiğinden, asgari geçim indirimi bir çalışmanın karşılığı olduğundan hesaba katılmamış, 31.12.2021 ve öncesi dönemler AGİ hariç net asgari ücret üzerinden hesaplanmıştır.";
+
 /** Kullanıcının seçtiği AGİ aile durumu; geçersizse null (bekâr AGİ'si dahil rakam kullanılır). */
 export function resolveAgiFamily(raw: unknown): AgiFamily | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as { maritalStatus?: unknown; childCount?: unknown };
   const ms = r.maritalStatus;
+  if (ms === "NO_AGI") return { maritalStatus: "NO_AGI", childCount: 0 };
   if (ms !== "SINGLE" && ms !== "MARRIED_SPOUSE_WORKING" && ms !== "MARRIED_SPOUSE_NOT_WORKING") return null;
   const kids = typeof r.childCount === "number" && Number.isFinite(r.childCount) && r.childCount > 0 ? Math.floor(r.childCount) : 0;
   return { maritalStatus: ms, childCount: kids };
@@ -58,6 +69,8 @@ export interface IncomeRuleOptions {
   coefficientBasis?: "NET" | "GROSS";
   /** Dönem dönem ücret modu: girilen dönemler */
   wagePeriods?: WagePeriodRow[];
+  /** Yabancı para birimiyle hesap: aktif ve pasif aylık gelir sabit (Türk asgari ücretine bağlanmaz, AGİ yok). */
+  foreign?: { active: number; passive: number } | null;
 }
 
 /**
@@ -99,6 +112,12 @@ export function createIncomeRules(opts: IncomeRuleOptions) {
 
   const breakdown = (date: string, phase?: "ACTIVE" | "PASSIVE"): IncomeBreakdown => {
     const passive = phase ? phase === "PASSIVE" : !!passiveStart && date >= passiveStart;
+    if (opts.foreign) {
+      // Dönem dönem ücret (yabancı para): dönemin tutarı; son dönemden sonra son tutar sabit.
+      const periodAmount = !passive && mode === "periods" ? foreignPeriodAmount(wageRows, date) : null;
+      const m = passive ? opts.foreign.passive : periodAmount ?? opts.foreign.active;
+      return { monthly: m, minWage: m, coefficient: null, agi: 0, agiExcluded: false, passive };
+    }
     const net = getNetMinWageForDate(date);
     if (net == null) {
       warnings.push(`Tarih (${date}) için net asgari ücret dönemi bulunamadı; kaza tarihi geliri kullanıldı.`);
@@ -183,7 +202,8 @@ export function createIncomeRules(opts: IncomeRuleOptions) {
     const out: string[] = [];
     if (passiveStart && passiveStart > start && passiveStart <= end) out.push(passiveStart);
     const agiMatters =
-      mode === "coefficient" || mode === "fixed" || mode === "average" || mode === "periods" || (mode === "minWage" && !!family);
+      !opts.foreign &&
+      (mode === "coefficient" || mode === "fixed" || mode === "average" || mode === "periods" || (mode === "minWage" && !!family));
     if (agiMatters) out.push(...agiBoundaryDates(start, end, family));
     // Dönem dönem ücret: her satırın başı ve bitişinin ertesi günü dönem sınırıdır.
     if (mode === "periods") {

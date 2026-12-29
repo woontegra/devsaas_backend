@@ -16,6 +16,27 @@ import { spouseReplacement } from "./timeline.js";
 
 export { childSupportExitDate } from "./childSupportDates.js";
 
+/** Müteveffa kaza tarihinde 18 yaşından küçük mü? (Kaza tarihi yoksa ölüm tarihi.) */
+export function isDeceasedUnder18AtEvent(draft: TrafficDeathDraft): boolean {
+  const birth = draft.deceased.birthDate?.trim() ?? "";
+  const event = draft.common.eventDate?.trim() || draft.deceased.deathDate?.trim() || "";
+  if (!isValidIsoDateOnly(birth) || !isValidIsoDateOnly(event)) return false;
+  const age18 = addYearsToIso(birth, 18);
+  return age18 != null && compareIso(age18, event) > 0;
+}
+
+/** "18 yaşından başlat" seçiliyse desteğin başladığı tarih (18. doğum günü); değilse null. */
+export function resolveSupportStartAt18(draft: TrafficDeathDraft): string | null {
+  if (draft.educationExpenseDeduction?.supportStartAt18 !== true) return null;
+  if (!isDeceasedUnder18AtEvent(draft)) return null;
+  return addYearsToIso(draft.deceased.birthDate?.trim() ?? "", 18);
+}
+
+/** "Yetiştirme gideri düşülmesin" seçili ve müteveffa kaza tarihinde 18 yaşından küçük mü? */
+export function isRearingDeductionSkipped(draft: TrafficDeathDraft): boolean {
+  return draft.educationExpenseDeduction?.skipRearingDeduction === true && isDeceasedUnder18AtEvent(draft);
+}
+
 export function resolveRearingEndAge(
   education: DeceasedChildEducationLevel | null | undefined
 ): number | null {
@@ -176,6 +197,8 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
   const rearingEndDate = resolveRearingEndDate(education, birthDate!, draft.educationExpenseDeduction?.educationEndDate);
   const isChildAtDeath = rearingEndDate != null && compareIso(rearingEndDate, deathDate!) > 0;
 
+  const supportStartDate = resolveSupportStartAt18(draft);
+
   const hasRealChildren = hasRealChildrenInDraft(draft);
   const hasRealSpouse = hasRealSpouseInDraft(draft);
   const probableFamily = resolveProbableFamilyPlan(draft);
@@ -240,6 +263,7 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
         supportEndDate: profile?.supportEndDate ?? null,
         effectiveSupportEndDate: profile?.effectiveSupportEndDate ?? null,
         supportActiveAtDeath: profile?.supportActiveAtAnchor ?? false,
+        ...(profile?.bornAfterAnchor ? { bornAfterDeath: true } : {}),
       };
     });
 
@@ -296,11 +320,17 @@ export function parseSupportContext(draft: TrafficDeathDraft): {
       probableSpouseAfterExit:
         draft.deceasedFamilyInfo?.probableSpouseAfterExit === true && draft.deceasedFamilyInfo?.probableFamilyDisabled !== true,
       probableSpouseAfterExitChildCount: Math.max(0, Math.min(2, draft.deceasedFamilyInfo?.probableSpouseAfterExitChildCount ?? 0)),
+      probableMarriageAge: (() => {
+        const a = draft.deceasedFamilyInfo?.probableMarriageAge;
+        return typeof a === "number" && Number.isInteger(a) && a >= 18 && a <= 40 ? a : null;
+      })(),
       militaryStartDate,
       militaryEndExclusive,
       militaryDurationMonths,
       rearingEndDate,
       isChildAtDeath,
+      supportStartDate:
+        supportStartDate && compareIso(supportStartDate, deathDate!) > 0 ? supportStartDate : null,
       realSpouse,
       realChildren,
       realMother,

@@ -4,6 +4,7 @@ import { computeIncomeCoefficient, resolveIncomeMode } from "../validateAccident
 import { usesLegacyNonWorkingIncome } from "../trafficDeathIncomeUtils.js";
 import { createIncomeRules, netMinWageExAgi, resolveAgiFamily, type IncomeBreakdown } from "../incomeCore.js";
 import { AGI_LAST_DATE } from "../../data/agi.js";
+import { foreignPeriodAmount, resolveForeignCurrency } from "../foreignCurrency.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
 import type { TrafficDeathResolvedIncome } from "./types.js";
 
@@ -71,9 +72,20 @@ export function resolveDeathIncome(
         ? baseMonthlyAtEvent / eventBase
         : 1;
 
+  // Yabancı para birimiyle hesap: girilen sabit gelir ve pasif dönem tutarı hesap boyunca aynen kullanılır.
+  const foreign = legacyNonWorking ? null : resolveForeignCurrency(draft);
+  // Dönem dönem ücrette kaza tarihindeki tutar o dönemin tutarıdır.
+  const foreignActive =
+    foreign == null
+      ? 0
+      : incomeMode === "periods"
+        ? foreignPeriodAmount(draft.accidentIncome?.wagePeriods, eventDate ?? "") ?? 0
+        : draft.accidentIncome.fixedAmount ?? 0;
+  if (foreign) baseMonthlyAtEvent = foreignActive;
   const rules = createIncomeRules({
+    foreign: foreign ? { active: foreignActive, passive: foreign.passiveMonthly } : null,
     mode: legacyNonWorking ? "legacy" : incomeMode,
-    coefficient,
+    coefficient: foreign ? 1 : coefficient,
     family: legacyNonWorking ? null : resolveAgiFamily(draft.accidentIncome?.agiFamily),
     passiveStart,
     fallbackMonthly: baseMonthlyAtEvent,
@@ -83,6 +95,7 @@ export function resolveDeathIncome(
   });
 
   const monthlyNetAtEvent =
+    foreign != null ||
     legacyNonWorking ||
     !eventDate ||
     eventDateMinWage == null ||
@@ -99,7 +112,7 @@ export function resolveDeathIncome(
     monthlyNetAtEvent: roundMoney(monthlyNetAtEvent),
     monthlyNetAtCalculation: roundMoney(monthlyNetAtCalculation),
     dailyNetAtCalculation: dailyFromMonthly(monthlyNetAtCalculation),
-    coefficient,
+    coefficient: foreign ? 1 : coefficient,
     eventDateMinWage,
     getMonthlyNetForDate,
     breakdownForDate: rules.breakdown,

@@ -88,6 +88,17 @@ export function probableFamilySchedule(ctx: ParsedSupportContext): ReturnType<ty
   };
 }
 
+/**
+ * "Belirli bir yaşta" seçilmişse farazi evlenme tarihi = doğum tarihi + yaş.
+ * Bu tarih başlangıç noktasından (ölüm veya eşin çıkışı) sonra değilse kullanılmaz (bugünkü kural uygulanır).
+ */
+export function customProbableMarriageDate(ctx: ParsedSupportContext, after: string): string | null {
+  if (ctx.probableMarriageAge == null) return null;
+  const d = addYearsToIso(ctx.deceasedBirthDate, ctx.probableMarriageAge);
+  if (!d || compareIso(d, after) <= 0) return null;
+  return d;
+}
+
 function baseProbableFamilySchedule(ctx: ParsedSupportContext): {
   preDates: string[];
   marriageDate: string | null;
@@ -122,10 +133,11 @@ function baseProbableFamilySchedule(ctx: ParsedSupportContext): {
     } else {
       marriageDate = addYearsToIso(flowStart, postMilitaryWaitYears);
     }
+    marriageDate = customProbableMarriageDate(ctx, ctx.deathDate) ?? marriageDate;
     firstChildBase = marriageDate;
   } else {
     if (plan.marriage) {
-      marriageDate = addYearsToIso(ctx.deathDate, postMilitaryWaitYears);
+      marriageDate = customProbableMarriageDate(ctx, ctx.deathDate) ?? addYearsToIso(ctx.deathDate, postMilitaryWaitYears);
       firstChildBase = marriageDate;
     } else {
       firstChildBase = ctx.deathDate;
@@ -166,7 +178,7 @@ export function spouseReplacement(
   if (compareIso(exitDate, ctx.deathDate) <= 0) return null;
   const { postMilitaryWaitYears, firstProbableChildAfterMarriageYears, secondProbableChildAfterFirstYears } =
     SUPPORT_PERIOD_ASSUMPTIONS;
-  const marriageDate = addYearsToIso(exitDate, postMilitaryWaitYears);
+  const marriageDate = (ctx.probableSpouseAfterExit ? customProbableMarriageDate(ctx, exitDate) : null) ?? addYearsToIso(exitDate, postMilitaryWaitYears);
   if (!marriageDate || (lifeEnd && compareIso(marriageDate, lifeEnd) > 0)) return null;
 
   const schedule = ctx.probableFamily && !ctx.probableFamily.marriage ? baseProbableFamilySchedule(ctx) : null;
@@ -231,6 +243,10 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
     }
   }
 
+  if (ctx.supportStartDate) {
+    events.push({ date: ctx.supportStartDate, kind: "SUPPORT_START_18", label: "Destek başlangıcı (18 yaş)" });
+  }
+
   if (
     ctx.deceasedGender === "male" &&
     ctx.militaryStartDate &&
@@ -293,6 +309,13 @@ export function buildTimelineEvents(ctx: ParsedSupportContext): TimelineEvent[] 
         }
       }
     }
+  }
+
+  // Kazadan sonra doğan çocuk doğum gününde pay hesabına girer.
+  for (const child of ctx.realChildren) {
+    if (!child.bornAfterDeath || !child.supportActiveAtDeath) continue;
+    if (ctx.deceasedProbableLifeEndDate && compareIso(child.birthDate, ctx.deceasedProbableLifeEndDate) > 0) continue;
+    events.push({ date: child.birthDate, kind: "REAL_CHILD_BIRTH", factorKey: child.key });
   }
 
   for (const child of ctx.realChildren) {
@@ -410,7 +433,10 @@ export function isInactiveSegment(
   _events: TimelineEvent[]
 ): { inactive: boolean; label?: string } {
   // Yetiştirme dönemi normal hesaplanır (yetiştirme gideri ayrıca tazminattan düşülür).
-  // Hesap yapılmayan tek dönem askerlik dönemidir: [başlangıç, bitiş hariç sınır).
+  // Hesap yapılmayan dönemler: "18 yaşından başlat" seçiliyse 18 yaş öncesi ve askerlik dönemi.
+  if (ctx.supportStartDate && compareIso(start, ctx.supportStartDate) < 0) {
+    return { inactive: true, label: "18 Yaş Öncesi (destek hesaplanmaz)" };
+  }
   if (ctx.militaryStartDate && ctx.militaryEndExclusive) {
     if (compareIso(end, ctx.militaryStartDate) >= 0 && compareIso(start, ctx.militaryEndExclusive) < 0) {
       return { inactive: true, label: "Askerlik Dönemi" };
@@ -435,7 +461,7 @@ export function createInitialState(ctx: ParsedSupportContext): ActiveState {
     deceased: true,
     spouse: ctx.realSpouse ? new Set([ctx.realSpouse.beneficiaryId]) : new Set(),
     children: new Set(
-      ctx.realChildren.filter((c) => c.supportActiveAtDeath).map((c) => c.key)
+      ctx.realChildren.filter((c) => c.supportActiveAtDeath && !c.bornAfterDeath).map((c) => c.key)
     ),
     mother: ctx.realMother ? new Set([ctx.realMother.key]) : new Set(),
     father: ctx.realFather ? new Set([ctx.realFather.key]) : new Set(),
@@ -461,6 +487,9 @@ export function applyEvent(state: ActiveState, event: TimelineEvent): ActiveStat
       break;
     case "PROBABLE_CHILD_BIRTH":
       if (event.factorKey) next.probableChildren.add(event.factorKey);
+      break;
+    case "REAL_CHILD_BIRTH":
+      if (event.factorKey) next.children.add(event.factorKey);
       break;
     case "PROBABLE_CHILD_EXIT":
     case "CHILD_SUPPORT_END":

@@ -1,9 +1,12 @@
 import { getNetMinWageForDate, NET_MIN_WAGE_PERIODS } from "../../data/netMinWage.js";
+import { convertTlAmount, resolveForeignCurrency } from "../foreignCurrency.js";
 import { buildFuturePeriods } from "../trafficInjury/buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "../trafficInjury/dayCount360.js";
 import { discountRawForKn, increaseRateFor, knRawForPeriod } from "../trafficInjury/knFormat.js";
 import { dailyFromMonthly, roundMoney } from "../trafficInjury/money.js";
 import type { TrafficDeathDraft } from "../types.js";
+import { isDeceasedUnder18AtEvent, isRearingDeductionSkipped } from "./supportPeriods/parseContext.js";
+import { addYearsToIso } from "../trafficInjury/dateUtils.js";
 import type {
   TrafficDeathEducationExpenseFuturePeriod,
   TrafficDeathEducationExpenseParent,
@@ -96,9 +99,14 @@ function buildPastPeriods(
   startDate: string,
   pastEndDate: string,
   father: TrafficDeathEducationExpenseParent | null,
-  mother: TrafficDeathEducationExpenseParent | null
+  mother: TrafficDeathEducationExpenseParent | null,
+  /** Yabancı para birimiyle hesapta TL net asgari ücret bu kurla çevrilir (yoksa null). */
+  fxRate: number | null = null
 ): TrafficDeathEducationExpensePastPeriod[] {
-  const wageSegments = splitEducationExpenseWagePeriods(startDate, pastEndDate);
+  const wageSegments = splitEducationExpenseWagePeriods(startDate, pastEndDate).map((s) => ({
+    ...s,
+    netMinWage: convertTlAmount(s.netMinWage, fxRate),
+  }));
   return wageSegments.map((seg) => {
     const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
     const dailyWage = dailyFromMonthly(seg.netMinWage);
@@ -167,9 +175,23 @@ function buildFutureEducationPeriods(
 export function calculateEducationExpenseDeduction(
   draft: TrafficDeathDraft
 ): TrafficDeathEducationExpenseResult | null {
-  // Öğrenimi devam etmiyorsa (mezun / öğrenim görmüyor / diğer) eğitim gideri düşülmez.
-  const inSchool = ["preschool", "primary", "middle", "high", "university", "postgraduate"].includes(draft.deceasedFamilyInfo?.educationStatus ?? "");
-  const educationEndDate = inSchool ? draft.educationExpenseDeduction?.educationEndDate?.trim() || "" : "";
+  // Kullanıcı "yetiştirme gideri düşülmesin" seçtiyse (kaza tarihinde 18 yaş altı müteveffa) hesap üretilmez.
+  if (isRearingDeductionSkipped(draft)) return null;
+  // Okula gidiyorsa: öğrenimin bitirileceği tarihe kadar.
+  // Öğrenim görmüyor / mezun ve kaza tarihinde 18 yaşından küçükse: 18 yaşını doldurduğu tarihe kadar (okul şartı aranmaz).
+  // Diğer (özel bakıma muhtaç) ve 18 yaş üstü okula gitmeyen: yetiştirme gideri yok.
+  const status = draft.deceasedFamilyInfo?.educationStatus ?? "";
+  const inSchool = ["preschool", "primary", "middle", "high", "university", "postgraduate"].includes(status);
+  const age18 = addYearsToIso(draft.deceased.birthDate?.trim() ?? "", 18) ?? "";
+  const schoolEnd = inSchool ? draft.educationExpenseDeduction?.educationEndDate?.trim() || "" : "";
+  // Seçimlik: okula giden ve öğrenimi 18 yaşından sonra bitecek çocukta yetiştirme gideri 18 yaşında bitsin.
+  const schoolEndAt18 =
+    inSchool && draft.educationExpenseDeduction?.rearingEndAt18 === true && age18 !== "" && schoolEnd !== "" && age18 < schoolEnd;
+  const endIsAge18 =
+    schoolEndAt18 || (!inSchool && (status === "not_in_education" || status === "graduate") && isDeceasedUnder18AtEvent(draft));
+  const educationEndDate = endIsAge18 ? age18 : schoolEnd;
+  // 18 yaş kazadan önce geçmişse düşülecek yetiştirme gideri yoktur.
+  if (schoolEndAt18 && age18 <= (draft.common.eventDate?.trim() || "")) return null;
   const startDate = draft.common.eventDate?.trim() || "";
   const calculationDate = draft.common.calculationDate?.trim() || "";
   const fatherFound = findParent(draft, "father");
@@ -222,8 +244,11 @@ export function calculateEducationExpenseDeduction(
   }
 
   let futureBaseNetMinWage: number | null = null;
+  // Yabancı para birimiyle hesap: yetiştirme gideri Türk net asgari ücretiyle bulunur, kurla çevrilir.
+  const fxRate = resolveForeignCurrency(draft)?.rate ?? null;
   if (needsFuture) {
-    futureBaseNetMinWage = getNetMinWageForDate(calculationDate);
+    const tlBase = getNetMinWageForDate(calculationDate);
+    futureBaseNetMinWage = tlBase == null ? null : convertTlAmount(tlBase, fxRate);
     if (futureBaseNetMinWage == null) {
       return emptyResult("NO_MIN_WAGE", {
         startDate,
@@ -236,7 +261,7 @@ export function calculateEducationExpenseDeduction(
   }
 
   const pastPeriods = needsPast
-    ? buildPastPeriods(startDate, pastEndDate, father, mother)
+    ? buildPastPeriods(startDate, pastEndDate, father, mother, fxRate)
     : [];
   if (needsPast && pastPeriods.length === 0) {
     return emptyResult("NO_MIN_WAGE", {
@@ -283,6 +308,7 @@ export function calculateEducationExpenseDeduction(
     status: "READY",
     startDate,
     endDate: educationEndDate,
+    ...(endIsAge18 ? { endIsAge18: true } : {}),
     calculationDate,
     shareRate: EDUCATION_REARING_SHARE_RATE,
     father,

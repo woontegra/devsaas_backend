@@ -1,4 +1,4 @@
-import { addDaysIso, compareIso } from "../../trafficInjury/dateUtils.js";
+import { addDaysIso, compareIso, completedAgeYears } from "../../trafficInjury/dateUtils.js";
 import type { TrafficDeathDraft } from "../../types.js";
 import { buildFactorRegistry, parseSupportContext } from "./parseContext.js";
 import { buildShareEntriesFromCarry, evolveShares, formatPercentageTr, type ShareCarry } from "./shareCalculator.js";
@@ -8,10 +8,58 @@ import {
   resolvePeriodType,
   sortedBoundaries,
   stateAtDate,
+  customProbableMarriageDate,
+  spouseReplacement,
   stateToFactors,
   timelineEndDate,
 } from "./timeline.js";
-import type { ParsedSupportContext, SupportPeriod, SupportPeriodMotorResult, TimelineEvent } from "./types.js";
+import type { ParsedSupportContext, ProbableChildAgeNote, SupportPeriod, SupportPeriodMotorResult, TimelineEvent } from "./types.js";
+
+/** AYİM evlenme ihtimali tablosunun kadın ve erkekte son yaşı. */
+export const PROBABLE_CHILD_AGE_NOTE_LIMIT = 55;
+
+/** Farazi çocuğun doğum tarihinde müteveffa veya gerçek eş 55 yaşını geçiyorsa bilgi notu üretir. Hesabı etkilemez. */
+function buildProbableChildAgeNotes(
+  ctx: ParsedSupportContext,
+  events: TimelineEvent[],
+  draft: TrafficDeathDraft
+): ProbableChildAgeNote[] {
+  const lifeEnd = ctx.deceasedProbableLifeEndDate;
+  const births = events
+    .filter(
+      (e) =>
+        e.kind === "PROBABLE_CHILD_BIRTH" &&
+        compareIso(e.date, ctx.deathDate) > 0 &&
+        (!lifeEnd || compareIso(e.date, lifeEnd) <= 0)
+    )
+    .sort((a, b) => compareIso(a.date, b.date));
+  if (births.length === 0) return [];
+  const replacement = spouseReplacement(ctx);
+  const spouseBirth = ctx.realSpouse
+    ? draft.beneficiaries.find((b) => b.id === ctx.realSpouse!.beneficiaryId)?.birthDate ?? null
+    : null;
+  const plan = ctx.probableFamily;
+  const notes: ProbableChildAgeNote[] = [];
+  births.forEach((e, i) => {
+    const key = e.factorKey ?? "";
+    const fromProbableSpouse = plan?.marriage === true || (replacement?.births.has(key) ?? false);
+    const deceasedAge = completedAgeYears(ctx.deceasedBirthDate, e.date);
+    const spouseAge = !fromProbableSpouse && spouseBirth ? completedAgeYears(spouseBirth, e.date) : null;
+    if (deceasedAge == null) return;
+    const over = deceasedAge > PROBABLE_CHILD_AGE_NOTE_LIMIT || (spouseAge != null && spouseAge > PROBABLE_CHILD_AGE_NOTE_LIMIT);
+    if (!over) return;
+    let controlLabel = "Farazi aile kuralları uygulansın";
+    let childLabel = `${i + 1}. farazi çocuğun`;
+    if (replacement?.extraKeys.includes(key)) {
+      controlLabel = "Eş destekten çıkarsa (yeniden evlenme veya vefat)";
+    } else if (plan && plan.mode === "FROM_DEATH" && plan.childKeys.length === 1 && ctx.realChildren.length === 1) {
+      controlLabel = plan.marriage ? "Yeniden evlenme + farazi 2. çocuk eklensin" : "Farazi 2. çocuk eklensin";
+      childLabel = "Farazi 2. çocuğun";
+    }
+    notes.push({ order: i + 1, childLabel, birthDate: e.date, deceasedAge, spouseAge, controlLabel });
+  });
+  return notes;
+}
 import { PROBABLE_CHILD_1_KEY, PROBABLE_CHILD_R1_KEY, PROBABLE_CHILD_R2_KEY } from "./config.js";
 
 /**
@@ -48,8 +96,11 @@ function describePeriod(
       case "MILITARY_END":
         parts.push("Askerlik bitti");
         break;
+      case "SUPPORT_START_18":
+        parts.push("18 yaşını doldurdu, destek başladı");
+        break;
       case "PROBABLE_MARRIAGE":
-        parts.push("Muhtemel evlilik");
+        parts.push(ctx.probableMarriageAge != null && customProbableMarriageDate(ctx, ctx.deathDate) === e.date ? `Muhtemel evlilik (${ctx.probableMarriageAge} yaşında)` : "Muhtemel evlilik");
         break;
       case "PROBABLE_CHILD_BIRTH":
         parts.push(`${childNo} farazi çocuk doğumu`);
@@ -57,6 +108,11 @@ function describePeriod(
       case "PROBABLE_CHILD_EXIT":
         parts.push(`${childNo} farazi çocuk destekten çıktı`);
         break;
+      case "REAL_CHILD_BIRTH": {
+        const b = draft.beneficiaries.find((x) => x.id === e.factorKey);
+        parts.push(`${b?.fullName?.trim() || "Çocuk"} doğdu`);
+        break;
+      }
       case "CHILD_SUPPORT_END":
         parts.push(`Çocuk${nameOf(e.factorKey)} destekten çıktı`);
         break;
@@ -178,7 +234,13 @@ export function calculateTrafficDeathSupportPeriods(
     shareRatioPeriods,
     columnKeys,
     personLives: context.personLives,
-    warnings: [],
+    probableChildAgeNotes: buildProbableChildAgeNotes(context, events, draft),
+    warnings:
+      context.probableMarriageAge != null &&
+      events.some((e) => e.kind === "PROBABLE_MARRIAGE") &&
+      !events.some((e) => e.kind === "PROBABLE_MARRIAGE" && e.date === customProbableMarriageDate(context, context.deathDate))
+        ? [`Girilen farazi evlenme yaşı (${context.probableMarriageAge}) ölüm tarihinden veya eşin destekten çıkışından önceye denk geldiği için kullanılmamış; bugünkü kural (2 yıl sonra) uygulanmıştır.`]
+        : [],
     errors: [],
   };
 }

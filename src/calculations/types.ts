@@ -20,9 +20,9 @@ export type CalculationType =
   /** Güvence Hesabına açılan dava (ölüm): trafik kazası ölüm ile aynı yapıdadır. */
   | "GUARANTEE_FUND_DEATH"
   /** Güvence Hesabı rücu (yaralanma): trafik yaralanma hesabı + Güvence Hesabının ödedikleri ve rücu. */
-  | "GUARANTEE_RECOURSE_INJURY"
+  | "GUARANTEE_RECOURSE_INJURY" | "MALPRACTICE_INJURY"
   /** Güvence Hesabı rücu (ölüm): trafik ölüm hesabı + Güvence Hesabının ödedikleri ve rücu. */
-  | "GUARANTEE_RECOURSE_DEATH";
+  | "GUARANTEE_RECOURSE_DEATH" | "MALPRACTICE_DEATH";
 
 export type Gender = "male" | "female";
 export type IncomeAmountKind = "gross" | "net";
@@ -54,6 +54,8 @@ export type LiablePartyType =
 
 export interface CommonCaseInfo {
   internalFileName?: string;
+  /** Seçimlik: işlemiş dönem hesap tarihinin yılı sonuna (31.12) kadar uzatılır (o yılın asgari ücreti belliyse). */
+  extendProcessedToYearEnd?: boolean;
   courtName?: string;
   caseNumber?: string;
   eventDate: string;
@@ -133,6 +135,10 @@ export interface PlaintiffInfo {
   lastName: string;
   birthDate: string;
   gender: PlaintiffGender;
+  /** Yaralanan kişi kazadan sonra vefat etti mi? */
+  diedAfterAccident?: boolean;
+  /** Vefat tarihi (yyyy-MM-dd): zarar bu tarihte biter. */
+  deathDate?: string;
 }
 
 export interface DefendantParty {
@@ -165,9 +171,25 @@ export interface TrafficInjuryParties {
   defendants: DefendantParty[];
 }
 
+/** Bakiye ömür TRH 2010 yerine elle girildi (ör. yurt dışında yaşayan için o ülkenin yaşam tablosu). */
+export interface ManualLifeExpectancy {
+  /** Ondalıklı yıl, ör. 25,08 */
+  years: number;
+  /** Kaynak, ör. "Almanya yaşam tablosu 2021/23" */
+  source?: string;
+}
+
+/** Geçerli elle bakiye ömür (0 < yıl ≤ 120); değilse null. */
+export function manualLifeYears(m: ManualLifeExpectancy | null | undefined): number | null {
+  const y = m?.years;
+  return typeof y === "number" && Number.isFinite(y) && y > 0 && y <= 120 ? y : null;
+}
+
 export interface DeceasedPerson extends PersonBase {
   deathDate: string;
   maritalStatus?: string;
+  /** Elle girilen bakiye ömür (yoksa TRH 2010). */
+  manualLifeExpectancy?: ManualLifeExpectancy;
 }
 
 export interface EmployeePerson extends PersonBase {
@@ -191,6 +213,11 @@ export interface EmploymentInfo {
 export interface DisabilityBlock {
   permanentDisabilityRate?: number;
   disabilityStartDate?: string;
+  /**
+   * Kaza tarihinde 18 yaşından küçük yaralanan: sürekli iş göremezlik zararı 18 yaşını doldurduğu tarihten başlasın mı?
+   * Yoksa/false: kaza tarihinden (bugünkü hesap).
+   */
+  startAt18?: boolean;
   reportDate?: string;
   reportBasis?: string;
   earningCapacityLoss?: boolean;
@@ -252,7 +279,7 @@ export interface AccidentIncomeBlock {
    * AGİ için kaza tarihindeki aile durumu (31.12.2021 ve öncesi dönemler).
    * Seçilmezse bekâr AGİ'si dahil net asgari ücret kullanılır.
    */
-  agiFamily?: { maritalStatus: "SINGLE" | "MARRIED_SPOUSE_WORKING" | "MARRIED_SPOUSE_NOT_WORKING"; childCount: number } | null;
+  agiFamily?: { maritalStatus: "SINGLE" | "MARRIED_SPOUSE_WORKING" | "MARRIED_SPOUSE_NOT_WORKING" | "NO_AGI"; childCount: number } | null;
 }
 
 export interface CaregiverExpenseRow {
@@ -310,6 +337,8 @@ export type BeneficiaryClaimantStatus = "PLAINTIFF" | "OUT_OF_CASE";
 export interface Beneficiary {
   id: string;
   fullName: string;
+  /** Elle girilen bakiye ömür (yoksa TRH 2010). */
+  manualLifeExpectancy?: ManualLifeExpectancy;
   relation: RelationType;
   birthDate: string;
   gender: Gender;
@@ -529,24 +558,39 @@ interface DraftBase {
 }
 
 export interface TrafficInjuryDraft extends DraftBase {
+  /** ZMTS kişi başı limit hangi tarihteki tarifeden (ödeme satırında limit yoksa limit kontrolünde kullanılır) */
+  zmtsLimitBasis?: "ACCIDENT" | "CALCULATION";
+  /** Geçici iş göremezlik ZMTS sakatlık limitinin içinde mi? Boşsa kaza tarihine göre (04.12.2021 ve sonrası: evet). */
+  zmtsTemporaryInLimit?: boolean;
   /** PSD mahsup seçimleri (trafik: tamamı/yarısı/düşülmesin · iş kazası: işveren/üçüncü kişi, müteselsil) */
   psdSettings?: PsdSettings;
   /** SGK rücu: SGK'nın ödedikleri ve faizi */
   sgkRecourse?: SgkRecourseBlock;
   guaranteeRecourse?: import("./guaranteeRecourse.js").GuaranteeRecourseBlock;
   /** İş kazası yaralanma da aynı yapıyı ve aynı hesap motorunu kullanır. */
-  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY" | "GUARANTEE_FUND_INJURY" | "GUARANTEE_RECOURSE_INJURY";
+  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY" | "GUARANTEE_FUND_INJURY" | "GUARANTEE_RECOURSE_INJURY" | "MALPRACTICE_INJURY";
   parties: TrafficInjuryParties;
   liability: LiabilityBlock;
   disability: DisabilityBlock;
   temporaryIncapacityPeriods: TemporaryIncapacityPeriod[];
   /** Dönemler arası boşlukları kesintisiz geçici İG olarak hesapla */
   temporaryIncapacityIgnoreGaps?: boolean;
+  /**
+   * Kaza tarihinde 18 yaş altı ve çalışmayan çocuk: geçici iş göremezlik hesaplanmasın (seçimlik).
+   * İşaretliyse rapor günleri geçici iş göremezlik yerine maluliyet oranıyla hesaplanır.
+   */
+  temporaryIncapacitySkipUnder18?: boolean;
+  /** temporaryIncapacitySkipUnder18 ile birlikte: rapor günleri hiç hesaplanmaz ("boş bırak"). */
+  temporaryIncapacityUnder18Blank?: boolean;
   accidentIncome: AccidentIncomeBlock;
   hospitalExpenses: ExpenseItem[];
   travelExpenses: ExpenseItem[];
   caregiverExpenses: CaregiverExpenseRow[];
   passivePhaseAge?: number;
+  /** Yurt dışında yaşayan: hesap yabancı para birimiyle (seçimlik). */
+  foreignCurrency?: import("./foreignCurrency.js").ForeignCurrencySettings;
+  /** Yaralananın bakiye ömrü elle girildi (yoksa TRH 2010). */
+  manualLifeExpectancy?: ManualLifeExpectancy;
   /** İşlemiş dönem başlangıcı (varsayılan: common.eventDate) */
   processedPeriodStartDate?: string;
   /** İşlemiş dönem bitişi (varsayılan: common.calculationDate) */
@@ -621,6 +665,11 @@ export interface DeceasedFamilyInfo {
   /** Eş çıkınca (yeniden evlenme/vefat) muhtemel eşle birlikte kaç farazi çocuk (0: yalnız eş). */
   probableSpouseAfterExitChildCount?: 0 | 1 | 2;
   /**
+   * Farazi evlenme "belirli bir yaşta" (18–40, tam yaş). Yoksa bugünkü kural: bekârda öğrenim/askerlik
+   * bitiminden, dulda ölümden, evlide eşin çıkışından 2 yıl sonra.
+   */
+  probableMarriageAge?: number;
+  /**
    * Eş (yeniden evlenme veya vefat ile) destekten çıktığında, doğacak farazi çocuk kalmamışsa da
    * müteveffanın eşin çıkışından 2 yıl sonra yeniden evleneceği kabul edilsin mi (seçimlik).
    */
@@ -643,6 +692,15 @@ export interface EducationExpenseDeductionState {
    * Baba yoksa anne her zaman dahildir. Yoksa/false: yalnız baba.
    */
   includeMother?: boolean;
+  /**
+   * Kaza tarihinde 18 yaşından küçük müteveffa: destek 18 yaşını doldurduğu tarihten başlasın mı?
+   * Yoksa/false: kaza (ölüm) tarihinden.
+   */
+  supportStartAt18?: boolean;
+  /** Kaza tarihinde 18 yaşından küçük müteveffa: yetiştirme gideri düşülmesin mi? Yoksa/false: düşülür. */
+  skipRearingDeduction?: boolean;
+  /** Okula giden, öğrenimi 18 yaşından sonra bitecek müteveffa: yetiştirme gideri 18 yaşını doldurduğu tarihte bitsin (yoksa öğrenim bitişinde). */
+  rearingEndAt18?: boolean;
 }
 
 export interface TrafficDeathDraft extends DraftBase {
@@ -652,7 +710,7 @@ export interface TrafficDeathDraft extends DraftBase {
   sgkRecourse?: SgkRecourseBlock;
   guaranteeRecourse?: import("./guaranteeRecourse.js").GuaranteeRecourseBlock;
   /** İş kazası ölüm de aynı yapıyı ve aynı hesap motorunu kullanır. */
-  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH" | "GUARANTEE_FUND_DEATH" | "GUARANTEE_RECOURSE_DEATH";
+  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH" | "GUARANTEE_FUND_DEATH" | "GUARANTEE_RECOURSE_DEATH" | "MALPRACTICE_DEATH";
   /** Pay hesabı: PAY (varsayılan) tablodaki kesirle aynen; PERCENT yuvarlanmış yüzde ile. */
   shareMethod?: "PAY" | "PERCENT";
   employmentStatus: DeceasedEmploymentStatus;
@@ -667,6 +725,8 @@ export interface TrafficDeathDraft extends DraftBase {
   deceasedFaultRate?: number;
   /** Pasif dönem başlangıç yaşı; boşsa öneri (iş kazası + kadın 55, diğer 60). Hesabı değiştirmez. */
   passivePhaseAge?: number;
+  /** Yurt dışında yaşayan: hesap yabancı para birimiyle (seçimlik). */
+  foreignCurrency?: import("./foreignCurrency.js").ForeignCurrencySettings;
   responsibleParties?: TrafficDeathResponsibleParty[];
   externalFaultRate?: number;
   /**
@@ -737,11 +797,11 @@ export interface WorkDeathDraft extends DraftBase {
 export type CalculationDraft = TrafficInjuryDraft | TrafficDeathDraft;
 
 export function isInjuryDraft(d: { calculationType?: unknown }): d is TrafficInjuryDraft {
-  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY" || d.calculationType === "SGK_RECOURSE_INJURY" || d.calculationType === "GUARANTEE_FUND_INJURY" || d.calculationType === "GUARANTEE_RECOURSE_INJURY";
+  return d.calculationType === "TRAFFIC_INJURY" || d.calculationType === "WORK_INJURY" || d.calculationType === "SGK_RECOURSE_INJURY" || d.calculationType === "GUARANTEE_FUND_INJURY" || d.calculationType === "GUARANTEE_RECOURSE_INJURY" || d.calculationType === "MALPRACTICE_INJURY";
 }
 
 export function isDeathDraft(d: { calculationType?: unknown }): d is TrafficDeathDraft {
-  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH" || d.calculationType === "SGK_RECOURSE_DEATH" || d.calculationType === "GUARANTEE_FUND_DEATH" || d.calculationType === "GUARANTEE_RECOURSE_DEATH";
+  return d.calculationType === "TRAFFIC_DEATH" || d.calculationType === "WORK_DEATH" || d.calculationType === "SGK_RECOURSE_DEATH" || d.calculationType === "GUARANTEE_FUND_DEATH" || d.calculationType === "GUARANTEE_RECOURSE_DEATH" || d.calculationType === "MALPRACTICE_DEATH";
 }
 
 export function isGuaranteeRecourseType(t: unknown): boolean {

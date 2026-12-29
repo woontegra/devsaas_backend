@@ -25,6 +25,7 @@ export const ZMTS_PERSON_LIMITS: { from: string; amount: number }[] = [
   { from: "2024-01-01", amount: 1_800_000 },
   { from: "2025-01-01", amount: 2_700_000 },
   { from: "2026-01-01", amount: 3_600_000 },
+  { from: "2027-01-01", amount: 5_000_000 }, // 15.12.2026 tarihli, 33461 sayılı RG, Tablo 21
 ];
 
 /** Verilen tarihte geçerli kişi başı limit; tarih tablodan önceyse ya da geçersizse null. */

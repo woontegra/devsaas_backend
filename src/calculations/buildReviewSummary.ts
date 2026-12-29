@@ -27,7 +27,7 @@ export interface ReviewSummaryPsdRow {
 }
 
 export interface TrafficInjuryReviewSummary {
-  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY" | "GUARANTEE_FUND_INJURY" | "GUARANTEE_RECOURSE_INJURY";
+  calculationType: "TRAFFIC_INJURY" | "WORK_INJURY" | "SGK_RECOURSE_INJURY" | "GUARANTEE_FUND_INJURY" | "GUARANTEE_RECOURSE_INJURY" | "MALPRACTICE_INJURY";
   plaintiffName: string;
   birthDate: string | null;
   gender: string | null;
@@ -53,7 +53,7 @@ export interface TrafficInjuryReviewSummary {
 }
 
 export interface TrafficDeathReviewSummary {
-  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH" | "GUARANTEE_FUND_DEATH" | "GUARANTEE_RECOURSE_DEATH";
+  calculationType: "TRAFFIC_DEATH" | "WORK_DEATH" | "SGK_RECOURSE_DEATH" | "GUARANTEE_FUND_DEATH" | "GUARANTEE_RECOURSE_DEATH" | "MALPRACTICE_DEATH";
   deceasedName: string;
   eventDate: string | null;
   calculationDate: string | null;
@@ -193,7 +193,7 @@ export function buildCalculationReviewSummary(draft: TrafficInjuryDraft): Calcul
 export function buildCalculationReviewSummaryForDraft(
   draft: CalculationDraft
 ): CalculationReviewSummaryResponse {
-  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY" || draft.calculationType === "SGK_RECOURSE_INJURY" || draft.calculationType === "GUARANTEE_FUND_INJURY" || draft.calculationType === "GUARANTEE_RECOURSE_INJURY") {
+  if (draft.calculationType === "TRAFFIC_INJURY" || draft.calculationType === "WORK_INJURY" || draft.calculationType === "SGK_RECOURSE_INJURY" || draft.calculationType === "GUARANTEE_FUND_INJURY" || draft.calculationType === "GUARANTEE_RECOURSE_INJURY" || draft.calculationType === "MALPRACTICE_INJURY") {
     try {
       return buildCalculationReviewSummary(draft);
     } catch (err) {
@@ -210,7 +210,7 @@ export function buildCalculationReviewSummaryForDraft(
       throw err;
     }
   }
-  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH" || draft.calculationType === "SGK_RECOURSE_DEATH" || draft.calculationType === "GUARANTEE_FUND_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH") {
+  if (draft.calculationType === "TRAFFIC_DEATH" || draft.calculationType === "WORK_DEATH" || draft.calculationType === "SGK_RECOURSE_DEATH" || draft.calculationType === "GUARANTEE_FUND_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH" || draft.calculationType === "MALPRACTICE_DEATH") {
     try {
       const inputHash = hashCalculationInput(draft);
       return {

@@ -29,6 +29,25 @@ export interface ResolvePersonLifeExpectancyOptions {
    * actuarial30 = TRAFFIC_DEATH (30 gün/12 ay taşımalı bilirkişi yöntemi)
    */
   dateAddMode?: LifeExpectancyDateAddMode;
+  /** Elle girilen bakiye ömür (ondalıklı yıl). Verilirse TRH 2010 yerine kullanılır. */
+  manualYears?: number | null;
+}
+
+/** Ondalıklı yılı yıl/ay/gün'e çevirir: 25,08 → 25 yıl 0 ay 29 gün (ay 12'de, gün 30'da taşınır). */
+export function decimalYearsToEntry(decimalYears: number): Trh2010LifeEntry {
+  let year = Math.floor(decimalYears);
+  const monthsFloat = (decimalYears - year) * 12;
+  let month = Math.floor(monthsFloat + 1e-9);
+  let day = Math.round((monthsFloat - month) * 30);
+  if (day >= 30) {
+    day -= 30;
+    month += 1;
+  }
+  if (month >= 12) {
+    month -= 12;
+    year += 1;
+  }
+  return { year, month, day };
 }
 
 /**
@@ -46,8 +65,9 @@ export function resolvePersonLifeExpectancy(
 
   const ageKey = ageYears;
   const ageAtAnchor = calendarAgeAtEvent(birthDate, anchorDate);
-  const lifeExpectancyYmd = getTrh2010LifeExpectancy(ageKey, gender);
-  const decimalLifeExpectancy = getTrh2010DecimalLifeExpectancy(ageKey, gender);
+  const manual = options?.manualYears != null && options.manualYears > 0 ? options.manualYears : null;
+  const lifeExpectancyYmd = manual != null ? decimalYearsToEntry(manual) : getTrh2010LifeExpectancy(ageKey, gender);
+  const decimalLifeExpectancy = manual != null ? manual : getTrh2010DecimalLifeExpectancy(ageKey, gender);
   const dateAddMode = options?.dateAddMode ?? "calendar";
   const probableLifeEndDate =
     dateAddMode === "actuarial30"

@@ -1,3 +1,5 @@
+import { isAgiDisabled, NO_AGI_REPORT_SENTENCE } from "../../calculations/incomeCore.js";
+import { AGI_LAST_DATE } from "../../data/agi.js";
 import { psdOldLawNote, sgkExplainLines } from "../../calculations/psdRule.js";
 import { sgkClaimComparisonBlocks, sgkRecourseReportBlocks } from "../sgkRecourseReport.js";
 import { guaranteeRecourseConclusionItems, guaranteeRecourseReportBlocks } from "../guaranteeRecourseReport.js";
@@ -10,6 +12,8 @@ import { RESPONSIBILITY_NOTE as _NOTE, type ReportBlock, type TableBlock } from 
 import { renderReportBlocksToDocx } from "../trafficDeath/trafficDeathWordReport.js";
 import { renderReportBlocksToPdf } from "../trafficDeath/trafficDeathPdfReport.js";
 import { renderReportBlocksToUdf } from "../udf/udfReport.js";
+import { isMalpracticeType, mapMalpracticeStrings } from "../malpracticeText.js";
+import { foreignCurrencyNotes, mapCurrencyStrings, reportForeign } from "../foreignCurrencyText.js";
 import {
   formatDateIso,
   formatDecimalYears,
@@ -49,6 +53,7 @@ function injuryTypeLabel(t: string): string {
   if (t === "SGK_RECOURSE_INJURY") return "SGK Rücu Yaralanma";
   if (t === "GUARANTEE_FUND_INJURY") return "Güvence Hesabı Yaralanma";
   if (t === "GUARANTEE_RECOURSE_INJURY") return "Güvence Hesabı / Sigorta Rücu Yaralanma";
+  if (t === "MALPRACTICE_INJURY") return "Tıbbi Hata Yaralanma";
   return "Trafik Kazası Yaralanma";
 }
 
@@ -132,16 +137,24 @@ function incomeMethodDescription(draft: TrafficInjuryDraft, result: TrafficInjur
   }
   if (mode === "periods") {
     for (const r of [...(draft.accidentIncome.wagePeriods ?? [])].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
-      lines.push(`${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (${r.amountKind === "gross" ? "brüt, nete çevrildi" : "net"})`);
+      lines.push(
+        result.foreignCurrency
+          ? `${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (net)`
+          : `${formatDateIso(r.startDate)} – ${formatDateIso(r.endDate)}: ${formatMoney(r.amount)} (${r.amountKind === "gross" ? "brüt, nete çevrildi" : "net"})`
+      );
     }
-    lines.push(
+    if (result.foreignCurrency) lines.push("Girilen dönemlerde bu ücretler doğrudan kullanılmış; ilk dönemden önceki tarihlerde ilk dönemin, son dönemden sonra (işleyecek aktif dönem dahil) son dönemin tutarı sabit olarak kullanılmıştır. Pasif dönemde girilen pasif dönem aylık geliri esas alınmıştır");
+    else lines.push(
       "Girilen dönemlerde bu ücretler doğrudan kullanılmış; girilmeyen tarihlerde ve son dönemden sonra son dönemin asgari ücrete oranı (katsayı) uygulanmıştır. Brüt tutarlar o ayın SGK primi, işsizlik primi, gelir vergisi ve damga vergisi düşülerek nete çevrilmiştir. 31.12.2021 ve öncesi dönemlerde tutarlar AGİ hariçtir; AGİ ayrıca eklenmiştir"
     );
   }
   if (mode === "average" && draft.accidentIncome.averageNetResult != null) {
     lines.push(`Hesaplanan ortalama aylık net: ${formatMoney(draft.accidentIncome.averageNetResult)}`);
   }
-  return lines.join(". ");
+  const noAgi = isAgiDisabled(draft.accidentIncome.agiFamily) && !!draft.common.eventDate && draft.common.eventDate <= AGI_LAST_DATE;
+  if (noAgi) lines.push(NO_AGI_REPORT_SENTENCE.replace(/\.$/, ""));
+  const text = lines.join(". ");
+  return noAgi ? text.replaceAll("AGİ ayrıca eklenmiştir", "AGİ eklenmemiştir") : text;
 }
 
 function periodicWagesDescription(result: TrafficInjuryCalculationResult): string {
@@ -163,7 +176,10 @@ function periodicWagesDescription(result: TrafficInjuryCalculationResult): strin
 }
 
 function coefficientDescription(result: TrafficInjuryCalculationResult): string {
-  if (result.resolvedIncome.incomeMode === "periods") return "Dönem dönem ücret; son dönemden sonrası son dönemin asgari ücrete oranı ile devam eder.";
+  if (result.resolvedIncome.incomeMode === "periods")
+    return result.foreignCurrency
+      ? "Dönem dönem ücret; son dönemden sonrası son dönemin tutarı ile sabit devam eder."
+      : "Dönem dönem ücret; son dönemden sonrası son dönemin asgari ücrete oranı ile devam eder.";
   const c = result.resolvedIncome.coefficient;
   if (c == null || !Number.isFinite(c) || Math.abs(c - 1) < 0.0001) {
     return "Asgari ücret üstü katsayı uygulanmamıştır.";
@@ -263,6 +279,12 @@ function buildConclusionBlocks(draft: TrafficInjuryDraft, result: TrafficInjuryC
   }
   for (const r of result.otherExpenses ?? []) {
     items.push(`${otherExpenseTitle(r.kind, r.name)} ${formatMoney(r.amount)} olup, ${fault} ${formatMoney(r.afterFault)},`);
+  }
+  if (result.zmtsLimitCheck) {
+    const z = result.zmtsLimitCheck;
+    items.push(
+      `ZMTS kişi başı limiti ${formatMoney(z.limit)} olup, ${z.temporaryInLimit ? "geçici ve sürekli iş göremezlik zararı toplamına" : "sürekli iş göremezlik zararına"} göre ${z.temporaryInLimit ? "sigortadan istenebilecek tutar" : "limit içinde kalan tutar"} ${formatMoney(z.claimableFromInsurer)}${!z.temporaryInLimit && z.temporaryOutsideLimit > 0 ? `, geçici iş göremezlik zararı (${formatMoney(z.temporaryOutsideLimit)}) limitle karşılaştırılmamış` : ""},`
+    );
   }
   if (result.guaranteeRecourse) items.push(...guaranteeRecourseConclusionItems(result.guaranteeRecourse));
 
@@ -613,18 +635,48 @@ function insuranceSection(
     });
   };
 
-  addPayments("ZMTS Kayıtları", zmts);
+  // Tıbbi Hata sayfasında ZMTS yoktur; Kasko kartı mesleki sorumluluk sigortası olarak kullanılır.
+  const malpractice = isMalpracticeType(draft.calculationType);
+  if (!malpractice) addPayments("ZMTS Kayıtları", zmts);
   const guarantee = draft.calculationType === "GUARANTEE_FUND_INJURY";
   if (!guarantee) addPayments("Kasko Kayıtları", casco);
   addPayments("İş Kazası Sigortası Kayıtları", work);
 
-  blocks.push(...legalInterestDeductionBlock("ZMTS — Yasal Faiz Hesabı", result.insuranceDeductions.zmts));
+  if (!malpractice) blocks.push(...legalInterestDeductionBlock("ZMTS — Yasal Faiz Hesabı", result.insuranceDeductions.zmts));
   if (!guarantee) blocks.push(...legalInterestDeductionBlock("Kasko — Yasal Faiz Hesabı", result.insuranceDeductions.casco));
   if (result.insuranceDeductions.work) {
     blocks.push(...legalInterestDeductionBlock("İş Kazası Sigortası — Yasal Faiz Hesabı", result.insuranceDeductions.work));
   }
+  blocks.push(...zmtsLimitCheckBlocks(result));
 
   return blocks;
+}
+
+/** ZMTS kişi başı limit kontrolü: sigortadan istenebilecek tutar. */
+function zmtsLimitCheckBlocks(result: TrafficInjuryCalculationResult): Block[] {
+  const z = result.zmtsLimitCheck;
+  if (!z) return [];
+  const source =
+    z.limitSource === "PAYMENT" ? "ödeme kaydına girilen" : z.limitSource === "CALCULATION" ? "hesap tarihindeki tarifeye göre" : "kaza tarihindeki tarifeye göre";
+  const rows: Array<[string, string]> = [
+    [`ZMTS kişi başı (sakatlanma) limiti (${source})`, formatMoney(z.limit)],
+    ...(z.temporaryInLimit
+      ? ([["Geçici iş göremezlik (kusur ve mahsuplar sonrası)", formatMoney(z.temporaryIncluded)]] as Array<[string, string]>)
+      : []),
+    ["Sürekli iş göremezlik (kusur ve PSD sonrası)", formatMoney(z.permanentIncluded)],
+    ["Limitle karşılaştırılan zarar", formatMoney(z.comparedLoss)],
+    ["Limit içinde kalan kısım", formatMoney(z.insurerPart)],
+    ["Limiti aşan, sigortadan istenemeyen kısım", formatMoney(z.exceedingPart)],
+    ...(z.paidUpdated > 0 ? ([["Yapılan ZMTS ödemeleri (yasal faizli)", `− ${formatMoney(z.paidUpdated)}`]] as Array<[string, string]>) : []),
+    [z.temporaryInLimit ? "Sigortadan istenebilecek" : "Sürekli iş göremezlik için limit içinde kalan tutar", formatMoney(z.claimableFromInsurer)],
+    ...(!z.temporaryInLimit
+      ? ([["Geçici iş göremezlik (limitle karşılaştırılmadı)", formatMoney(z.temporaryOutsideLimit)]] as Array<[string, string]>)
+      : []),
+  ];
+  const note = z.temporaryInLimit
+    ? `Geçici ve sürekli iş göremezlik zararı toplamı, ZMTS sakatlık teminatı kişi başı limiti (${formatMoney(z.limit)}) ile sınırlanmıştır.`
+    : "Yalnız sürekli iş göremezlik zararı ZMTS kişi başı limitiyle karşılaştırılmıştır; geçici iş göremezlik zararı limit karşılaştırmasına katılmamıştır.";
+  return [subheading("ZMTS Kişi Başı Limit Kontrolü"), kvTable(rows), bodyParagraph(note)];
 }
 
 export function buildTrafficInjuryReportBlocks(
@@ -674,12 +726,28 @@ export function buildTrafficInjuryReportBlocks(
       ],
       ["Kaza tarihi", formatDateIso(draft.common.eventDate)],
       ["Hesap tarihi", formatDateIso(draft.common.calculationDate)],
+      ...(result.processedYearEndDate
+        ? [
+            [
+              "İşlemiş dönem sonu",
+              `Hesap tarihindeki yılın asgari ücreti belli olduğundan işlemiş dönem ${formatDateIso(result.processedYearEndDate)} tarihine kadar hesaplanmıştır.`,
+            ] as [string, string],
+          ]
+        : []),
     ]),
 
     heading(draft.calculationType === "SGK_RECOURSE_INJURY" ? "3. Sigortalı Bilgileri" : gr ? "3. Dava Dışı Zarar Gören Bilgileri" : "3. Davacı Bilgileri"),
     kvTable([
       ["Ad soyad", plaintiffName(draft)],
       ["Doğum tarihi", formatDateIso(draft.parties.plaintiff.birthDate)],
+      ...(result.injuredDeathDate
+        ? [
+            [
+              "Vefat tarihi",
+              `${formatDateIso(result.injuredDeathDate)} — Zarar gören ${formatDateIso(result.injuredDeathDate)} tarihinde vefat etmiş olduğundan zarar bu tarihe kadar hesaplanmıştır.`,
+            ] as [string, string],
+          ]
+        : []),
       ["Cinsiyet", genderLabel(draft.parties.plaintiff.gender)],
       [
         "Kaza tarihindeki tamamlanmış yaş",
@@ -706,7 +774,22 @@ export function buildTrafficInjuryReportBlocks(
       ["Dava dışı kusur oranı", formatPercent(draft.liability.externalFaultRatio ?? 0)],
       ["Maluliyet oranı", formatPercent(result.permanentDisabilityRate)],
       ["Maluliyet başlangıç tarihi", formatDateIso(draft.disability.disabilityStartDate)],
-      ["Geçici iş göremezlik dönemleri", tempPeriodsSummary(draft)],
+      ...(result.permanentStartAt18Date
+        ? [
+            [
+              "Zarar hesabının başlangıcı",
+              `Sürekli iş göremezlik zararı, 18 yaşını doldurduğu ${formatDateIso(result.permanentStartAt18Date)} tarihinden itibaren hesaplanmış; bu tarihten önceki dönemde hesaplanmamıştır.`,
+            ] as [string, string],
+          ]
+        : []),
+      [
+        "Geçici iş göremezlik dönemleri",
+        result.temporaryIncapacityBlankUnder18
+          ? `${tempPeriodsSummary(draft)} — 18 yaşından küçük ve çalışmayan çocuk için rapor günlerinde zarar hesaplanmamıştır.`
+          : result.temporaryIncapacitySkippedUnder18
+          ? `${tempPeriodsSummary(draft)} — 18 yaşından küçük ve çalışmayan çocuk için geçici iş göremezlik hesaplanmamıştır; bu günler maluliyet oranıyla hesaplanmıştır.`
+          : tempPeriodsSummary(draft),
+      ],
     ]),
 
     heading("5. Gelir Tespiti"),
@@ -719,8 +802,16 @@ export function buildTrafficInjuryReportBlocks(
       ["Katsayı / açıklama", coefficientDescription(result)],
     ]),
 
-    heading("6. TRH-2010"),
+    heading(le.manualLife ? "6. Bakiye Ömür (elle girildi)" : "6. TRH-2010"),
     kvTable([
+      ...(le.manualLife
+        ? ([
+            [
+              "Bakiye ömür kaynağı",
+              `${le.manualLifeSource?.trim() || "Kullanıcı tarafından girilen değer"} esas alınarak ${formatDecimalYears(le.decimalLifeExpectancy)} kabul edilmiştir.`,
+            ],
+          ] as Array<[string, string]>)
+        : []),
       ["Ondalıklı bakiye ömür", formatDecimalYears(le.decimalLifeExpectancy)],
       ["Yıl/ay/gün bakiye ömür", formatTrhYmd(le.lifeExpectancyYmd)],
       ["Muhtemel ömür sonu", formatDateIso(result.probableLifeEndDate)],
@@ -826,7 +917,9 @@ export function buildTrafficInjuryReportBlocks(
             ["Toplam PSD", formatMoney(result.psdTotal)],
             ["Kusur uygulanmış mahsup edilebilir PSD", formatMoney(result.psdDeductibleAfterFault)],
             ["PSD sonrası zarar", formatMoney(result.totalAfterPSD)],
-            ["ZMTS faizli mahsup toplamı", formatMoney(result.insuranceDeductions.zmts.deductionTotal)],
+            ...(isMalpracticeType(draft.calculationType)
+              ? []
+              : ([["ZMTS faizli mahsup toplamı", formatMoney(result.insuranceDeductions.zmts.deductionTotal)]] as Array<[string, string]>)),
             ...(draft.calculationType === "GUARANTEE_FUND_INJURY"
               ? []
               : ([["Kasko faizli mahsup toplamı", formatMoney(result.insuranceDeductions.casco.deductionTotal)]] as Array<[string, string]>)),
@@ -840,7 +933,9 @@ export function buildTrafficInjuryReportBlocks(
       ? []
       : [
           heading(
-            draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "GUARANTEE_FUND_INJURY"
+            isMalpracticeType(draft.calculationType)
+              ? "11. Kasko / Garame"
+              : draft.calculationType !== "TRAFFIC_INJURY" && draft.calculationType !== "GUARANTEE_FUND_INJURY"
               ? "11. ZMTS / Kasko / İş Kazası Sigortası / Garame"
               : draft.calculationType === "GUARANTEE_FUND_INJURY"
                 ? "11. Güvence Hesabı Ödemeleri / Garame"
@@ -870,7 +965,19 @@ export function buildTrafficInjuryReportBlocks(
     children.splice(1, 0, bodyParagraph(`Uyarılar: ${result.warnings.join(" · ")}`));
   }
 
-  return children;
+  // Tıbbi Hata sayfası: rapor aynı, yalnız kelimeler değişir (kaza → olay, davalı adları).
+  const mapped = isMalpracticeType(draft.calculationType) ? mapMalpracticeStrings(children) : children;
+  // Yabancı para birimiyle hesap: TL simgesi seçilen para birimine çevrilir, gelir başlığının altına not eklenir.
+  const fx = reportForeign(draft);
+  if (!fx) return mapped;
+  const out = mapCurrencyStrings(mapped, fx.symbol);
+  const notes = foreignCurrencyNotes(fx, result.zmtsLimitCheck?.limit ?? null).map(
+    (text): Block => ({ kind: "paragraph", text, note: true })
+  );
+  const idx = out.findIndex((b) => (b as { kind?: string; text?: string }).kind === "heading" && /^5\. Gelir/.test((b as { text?: string }).text ?? ""));
+  if (idx >= 0) out.splice(idx + 2, 0, ...notes);
+  else out.splice(1, 0, ...notes);
+  return out;
 }
 
 export async function generateTrafficInjuryWordReport(
@@ -896,7 +1003,7 @@ export function generateTrafficInjuryUdfReport(draft: TrafficInjuryDraft, result
 
 export function trafficInjuryReportFilename(draft: TrafficInjuryDraft, ext: "docx" | "pdf" | "udf" = "docx"): string {
   const base =
-    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : draft.calculationType === "GUARANTEE_FUND_INJURY" ? "guvence-hesabi-yaralanma" : draft.calculationType === "GUARANTEE_RECOURSE_INJURY" ? "guvence-rucu-yaralanma" : "trafik-yaralanma");
+    draft.common.internalFileName?.trim() || (draft.calculationType === "WORK_INJURY" ? "is-kazasi-yaralanma" : draft.calculationType === "SGK_RECOURSE_INJURY" ? "sgk-rucu-yaralanma" : draft.calculationType === "GUARANTEE_FUND_INJURY" ? "guvence-hesabi-yaralanma" : draft.calculationType === "GUARANTEE_RECOURSE_INJURY" ? "guvence-rucu-yaralanma" : draft.calculationType === "MALPRACTICE_INJURY" ? "tibbi-hata-yaralanma" : "trafik-yaralanma");
   const safe = base.replace(/[^\w\u00C0-\u024F.-]+/gu, "-").replace(/-+/g, "-");
   const date = draft.common.calculationDate || new Date().toISOString().slice(0, 10);
   return `aktüerya-${safe}-${date}.${ext}`;

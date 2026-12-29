@@ -1,4 +1,4 @@
-import type { TrafficInjuryDraft } from "../types.js";
+import { manualLifeYears, type TrafficInjuryDraft } from "../types.js";
 import { addYearsToIso } from "./dateUtils.js";
 import { resolvePersonLifeExpectancy } from "../shared/resolvePersonLifeExpectancy.js";
 import type { LifeExpectancyInfo } from "./types.js";
@@ -24,7 +24,8 @@ export function resolveLifeExpectancy(draft: TrafficInjuryDraft): LifeExpectancy
   const gender = plaintiffGenderToTrh(draft.parties.plaintiff.gender);
   const passiveAge = draft.passivePhaseAge ?? suggestedPassivePhaseAge(draft.calculationType, gender);
 
-  const resolved = resolvePersonLifeExpectancy(birthDate, eventDate, gender);
+  const manualYears = manualLifeYears(draft.manualLifeExpectancy);
+  const resolved = resolvePersonLifeExpectancy(birthDate, eventDate, gender, { manualYears });
   const ageYears = resolved?.completedAgeYears ?? null;
   const passivePhaseStartDate = addYearsToIso(birthDate, passiveAge);
 
@@ -35,5 +36,6 @@ export function resolveLifeExpectancy(draft: TrafficInjuryDraft): LifeExpectancy
     lifeExpectancyYmd: resolved?.lifeExpectancyYmd ?? { year: 0, month: 0, day: 0 },
     probableLifeEndDate: resolved?.probableLifeEndDate ?? null,
     passivePhaseStartDate,
+    ...(manualYears != null ? { manualLife: true, manualLifeSource: draft.manualLifeExpectancy?.source?.trim() ?? "" } : {}),
   };
 }

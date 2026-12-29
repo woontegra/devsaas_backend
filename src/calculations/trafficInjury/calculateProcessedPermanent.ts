@@ -13,7 +13,7 @@ import type { ResolvedIncome } from "./resolveIncome.js";
 import type { TrafficInjuryPeriodRow } from "./types.js";
 import type { ProcessedWindow } from "./buildProcessedPeriods.js";
 import { buildPermanentProcessedRange } from "./buildProcessedPeriods.js";
-import { resolveInjuryMilitaryRange } from "./injuryMilitary.js";
+import { isTemporaryIncapacityBlankUnder18, isTemporaryIncapacitySkippedUnder18, resolveInjuryMilitaryRange, resolveInjuryPre18Range } from "./injuryMilitary.js";
 
 function tempExclusionRanges(draft: TrafficInjuryDraft, window: ProcessedWindow): DateRange[] {
   return draft.temporaryIncapacityPeriods
@@ -27,13 +27,35 @@ export function calculateProcessedPermanent(
   window: ProcessedWindow,
   income: ResolvedIncome
 ): { rows: TrafficInjuryPeriodRow[]; total: number } {
-  const permanentRange = buildPermanentProcessedRange(draft, window);
+  // Geçici iş göremezlik hesaplanmıyorsa (18 yaş altı seçimi) rapor günleri de maluliyet oranıyla hesaplanır:
+  // sürekli dönem, maluliyet başlangıcı ile ilk rapor başlangıcından erken olanından başlar.
+  // "Boş bırak" seçiliyse rapor günleri sürekli dönemden de çıkarılır (hiç hesaplanmaz).
+  const skipTemp = isTemporaryIncapacitySkippedUnder18(draft) && !isTemporaryIncapacityBlankUnder18(draft);
+  const firstTempStart = skipTemp
+    ? draft.temporaryIncapacityPeriods
+        .map((p) => p.startDate?.trim() ?? "")
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort()[0]
+    : undefined;
+  const disabilityStart = draft.disability.disabilityStartDate;
+  const permanentRange = buildPermanentProcessedRange(
+    firstTempStart && disabilityStart && firstTempStart < disabilityStart
+      ? { ...draft, disability: { ...draft.disability, disabilityStartDate: firstTempStart } }
+      : draft,
+    window
+  );
   if (!permanentRange) return { rows: [], total: 0 };
 
   const disabilityRate = draft.disability.permanentDisabilityRate ?? 0;
   const military = resolveInjuryMilitaryRange(draft);
   const militaryInWindow = military ? intersectRanges(military, window) : null;
-  const exclusions = [...tempExclusionRanges(draft, window), ...(militaryInWindow ? [militaryInWindow] : [])];
+  const pre18 = resolveInjuryPre18Range(draft);
+  const pre18InWindow = pre18 ? intersectRanges({ startDate: pre18.startDate, endDate: pre18.endDate }, window) : null;
+  const exclusions = [
+    ...(skipTemp ? [] : tempExclusionRanges(draft, window)),
+    ...(militaryInWindow ? [militaryInWindow] : []),
+    ...(pre18InWindow ? [pre18InWindow] : []),
+  ];
   const segments = subtractRanges(permanentRange, exclusions);
 
   const rows: TrafficInjuryPeriodRow[] = [];

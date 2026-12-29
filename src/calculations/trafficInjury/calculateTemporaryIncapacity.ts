@@ -10,6 +10,7 @@ import { minWageBoundaryDates, splitRangeByBoundaries } from "./dateUtils.js";
 import type { ResolvedIncome } from "./resolveIncome.js";
 import type { TrafficInjuryPeriodRow } from "./types.js";
 import type { ProcessedWindow } from "./buildProcessedPeriods.js";
+import { isTemporaryIncapacitySkippedUnder18 } from "./injuryMilitary.js";
 import {
   areTemporaryPeriodsConsecutive,
   computeEffectiveTemporaryRange,
@@ -38,6 +39,8 @@ export function calculateTemporaryIncapacity(
   window: ProcessedWindow,
   income: ResolvedIncome
 ): { rows: TrafficInjuryPeriodRow[]; total: number } {
+  // Seçimlik: 18 yaş altı çalışmayan çocukta geçici iş göremezlik hesaplanmaz (rapor günleri maluliyet oranıyla girer).
+  if (isTemporaryIncapacitySkippedUnder18(draft)) return { rows: [], total: 0 };
   const ranges = resolveTemporaryRanges(draft);
   const rows: TrafficInjuryPeriodRow[] = [];
 

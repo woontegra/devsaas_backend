@@ -1,7 +1,8 @@
 /**
  * Brüt asgari ücret (16 yaş üstü, aylık TL) — bakıcı gideri bu tabloyla hesaplanır.
  * Kaynak: ÇSGB "Asgari Ücretin Net Hesabı ve İşverene Maliyeti" tablosu (2008–2025)
- * ve ÇSGB 23.12.2025 duyurusu / 26.12.2025 tarihli Resmî Gazete (2026: 33.030,00 TL).
+ * ve ÇSGB 23.12.2025 duyurusu / 26.12.2025 tarihli Resmî Gazete (2026: 33.030,00 TL),
+ * ÇSGB Çalışma Genel Müdürlüğü 01.01.2027–31.12.2027 tablosu (2027: brüt 42.966,00 / net 36.521,10 TL).
  * Dönemler net asgari ücret tablosuyla aynı tarihlerde değişir.
  * Yönetim panelindeki "Brüt-net" yılları (brüt asgari ücret) bu tablonun üstüne yazılır.
  */
@@ -41,6 +42,7 @@ export const GROSS_MIN_WAGE_PERIODS: GrossMinWagePeriod[] = [
   { startDate: "2024-01-01", endDate: "2024-12-31", grossAmount: 20002.5 },
   { startDate: "2025-01-01", endDate: "2025-12-31", grossAmount: 26005.5 },
   { startDate: "2026-01-01", endDate: "2026-12-31", grossAmount: 33030.0 },
+  { startDate: "2027-01-01", endDate: "2027-12-31", grossAmount: 42966.0 },
 ];
 
 const BASE_GROSS: GrossMinWagePeriod[] = GROSS_MIN_WAGE_PERIODS.map((p) => ({ ...p }));

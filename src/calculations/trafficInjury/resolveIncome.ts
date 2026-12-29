@@ -3,6 +3,7 @@ import type { TrafficInjuryDraft } from "../types.js";
 import { computeIncomeCoefficient } from "../validateAccidentIncome.js";
 import { createIncomeRules, netMinWageExAgi, resolveAgiFamily, type IncomeBreakdown } from "../incomeCore.js";
 import { AGI_LAST_DATE } from "../../data/agi.js";
+import { foreignPeriodAmount, resolveForeignCurrency } from "../foreignCurrency.js";
 import { dailyFromMonthly, roundMoney } from "./money.js";
 import type { ResolvedIncomeInfo } from "./types.js";
 
@@ -56,7 +57,21 @@ export function resolveIncome(
     coefficient = eventBase != null && eventBase > 0 ? baseMonthlyAtEvent / eventBase : 1;
   }
 
+  // Yabancı para birimiyle hesap: girilen sabit gelir ve pasif dönem tutarı hesap boyunca aynen kullanılır.
+  const foreign = resolveForeignCurrency(draft);
+  // Dönem dönem ücrette kaza tarihindeki tutar o dönemin tutarıdır.
+  const foreignActive =
+    foreign == null
+      ? 0
+      : incomeMode === "periods"
+        ? foreignPeriodAmount(draft.accidentIncome.wagePeriods, eventDate) ?? 0
+        : fixedAmount ?? 0;
+  if (foreign) {
+    baseMonthlyAtEvent = foreignActive;
+    coefficient = 1;
+  }
   const rules = createIncomeRules({
+    foreign: foreign ? { active: foreignActive, passive: foreign.passiveMonthly } : null,
     mode: incomeMode,
     coefficient,
     family: resolveAgiFamily(draft.accidentIncome.agiFamily),
@@ -70,6 +85,7 @@ export function resolveIncome(
   // Sabit ve ortalama gelirde kaza tarihindeki gelir kullanıcının girdiği tutardır.
   // Sabit / ortalama gelirde 2022 ve sonrası kaza: girilen tutar; diğerlerinde kurallarla bulunan gelir.
   const monthlyNetAtEvent =
+    foreign != null ||
     eventDateMinWage == null || ((incomeMode === "fixed" || incomeMode === "average") && eventDate > AGI_LAST_DATE)
       ? baseMonthlyAtEvent
       : rules.breakdown(eventDate, "ACTIVE").monthly;

@@ -1,4 +1,4 @@
-import type { Beneficiary, TrafficDeathDraft } from "../../types.js";
+import { manualLifeYears, type Beneficiary, type TrafficDeathDraft } from "../../types.js";
 import { isValidIsoDateOnly } from "../../validationHelpers.js";
 import { resolvePersonLifeExpectancy } from "../../shared/resolvePersonLifeExpectancy.js";
 import { calendarSpanYmd, compareIso, minIso } from "../../trafficInjury/dateUtils.js";
@@ -52,8 +52,10 @@ export function resolveTrafficDeathPersonLives(
   } else if (deceased.gender !== "male" && deceased.gender !== "female") {
     errors.push("Müteveffa cinsiyeti geçersiz veya eksik.");
   } else {
+    const dManual = manualLifeYears(deceased.manualLifeExpectancy);
     const le = resolvePersonLifeExpectancy(deceased.birthDate, anchorDate, deceased.gender, {
       dateAddMode: "actuarial30",
+      manualYears: dManual,
     });
     if (!le) {
       errors.push("Müteveffa bakiye ömür hesaplanamadı.");
@@ -68,6 +70,7 @@ export function resolveTrafficDeathPersonLives(
         remainingLifetime: le.remainingLifetime,
         probableLifeEndDate: le.probableLifeEndDate,
         effectiveSupportEndDate: le.probableLifeEndDate,
+        ...(dManual != null ? { manualLife: true, manualLifeSource: deceased.manualLifeExpectancy?.source?.trim() ?? "" } : {}),
       });
     }
   }
@@ -83,23 +86,29 @@ export function resolveTrafficDeathPersonLives(
       continue;
     }
 
-    const le = resolvePersonLifeExpectancy(b.birthDate, anchorDate, b.gender, {
+    const role = roleForBeneficiary(b);
+    // Kazadan sonra doğan çocuk: bakiye ömür doğum tarihinden (0 yaş) bulunur, pay hesabına doğumda girer.
+    const bornAfterAnchor = role === "CHILD" && compareIso(b.birthDate, anchorDate) > 0;
+    const bManual = manualLifeYears(b.manualLifeExpectancy);
+    const le = resolvePersonLifeExpectancy(b.birthDate, bornAfterAnchor ? b.birthDate : anchorDate, b.gender, {
       dateAddMode: "actuarial30",
+      manualYears: bManual,
     });
     if (!le) {
       errors.push(`${label}: bakiye ömür hesaplanamadı.`);
       continue;
     }
 
-    const role = roleForBeneficiary(b);
     const profile: PersonLifeProfile = {
       personId: b.id,
       role,
       birthDate: b.birthDate,
-      ageAtAccident: calendarSpanYmd(b.birthDate, accidentDate),
+      ...(bornAfterAnchor ? { bornAfterAnchor: true } : {}),
+      ageAtAccident: bornAfterAnchor ? { years: 0, months: 0, days: 0 } : calendarSpanYmd(b.birthDate, accidentDate),
       gender: b.gender,
       remainingLifetime: le.remainingLifetime,
       probableLifeEndDate: le.probableLifeEndDate,
+      ...(bManual != null ? { manualLife: true, manualLifeSource: b.manualLifeExpectancy?.source?.trim() ?? "" } : {}),
     };
 
     if (role === "CHILD") {
