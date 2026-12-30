@@ -103,8 +103,10 @@ export interface ReportGrid {
 }
 
 export interface PeriodTables {
-  income: ReportGrid;
-  distribution: ReportGrid;
+  /** Hak sahipleri 3'erli gruplanır; her grup aynı tarihlerle ayrı tablo. */
+  tables: ReportGrid[];
+  /** Tarih + gelir sütunu sayısı (hak sahibi sütunlarından önce). */
+  incomeColumnCount: number;
 }
 
 export interface InsuranceSegmentLine {
@@ -281,19 +283,31 @@ interface ClaimantPeriodRow {
   phase?: "ACTIVE" | "PASSIVE";
 }
 
+/** Bir tabloda en çok bu kadar hak sahibi sütunu; fazlası aynı tarihlerle sonraki tabloya geçer. */
+const CLAIMANTS_PER_TABLE = 3;
+
+interface ShareLookup {
+  periods: TrafficDeathCalculationResult["shareRatioPeriods"];
+  synthetic: Array<{ key: string; header: string }>;
+}
+
 /**
- * Dönem satırlarını gelir cetveli ve davacı dağılımı olarak iki dar tabloya ayırır.
- * Davacı toplamları ekrandaki gruplamayla aynı şekilde dönem zararlarının toplamıdır.
+ * Dönem tabloları: tarih ve gelir sütunlarının yanında her hak sahibi kendi sütununda
+ * (pay + o kişinin tutarı), en altta kişi toplamları. Farazi çocukta yalnız pay yazılır.
+ * Ekrandaki işlemiş / işleyecek dönem tablosuyla aynı düzendir.
  */
 function buildPeriodTables<R extends ClaimantPeriodRow>(
   includeIds: ReadonlySet<string>,
   rows: R[],
   periodKey: (row: R) => string,
   incomeColumns: string[],
-  incomeCells: (row: R) => string[]
+  incomeCells: (row: R) => string[],
+  amountHeader: (label: string) => string,
+  shareLookup: ShareLookup
 ): PeriodTables | null {
   if (rows.length === 0) return null;
-  const plaintiffs: Array<{ claimantId: string; label: string }> = [];
+  type Person = { id: string; label: string; synthetic: boolean };
+  const persons: Person[] = [];
   const seen = new Set<string>();
   const order: string[] = [];
   const periods = new Map<string, { first: R; byClaimantId: Map<string, R> }>();
@@ -313,80 +327,104 @@ function buildPeriodTables<R extends ClaimantPeriodRow>(
     if (!shown) continue;
     if (!seen.has(row.claimantId)) {
       seen.add(row.claimantId);
-      plaintiffs.push({
-        claimantId: row.claimantId,
+      persons.push({
+        id: row.claimantId,
         label:
           claimantLabel(row.claimantName?.trim() || row.claimantId, row.relationLabel) +
           (row.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : ""),
+        synthetic: false,
       });
     }
     period.byClaimantId.set(row.claimantId, row);
     totals.set(row.claimantId, (totals.get(row.claimantId) ?? 0) + row.periodDamage);
   }
 
-  const incomeRows: string[][] = [];
-  const distributionRows: string[][] = [];
-  // Aktif ve pasif dönem birlikte varsa cetvellerde ara başlık satırı (hesap aynıdır).
-  const phases = new Set(order.map((k) => periods.get(k)!.first.phase).filter(Boolean));
-  const showPhases = phases.size > 1;
-  let lastPhase: string | undefined;
-  for (const key of order) {
-    const period = periods.get(key)!;
-    const range = periodRange(period.first.startDate, period.first.endDate);
-    const phase = period.first.phase;
-    if (showPhases && phase && phase !== lastPhase) {
-      const label = phase === "PASSIVE" ? "Pasif Dönem" : "Aktif Dönem";
-      incomeRows.push([label, ...incomeColumns.map(() => "")]);
-      distributionRows.push([label, "", "", ""]);
-      lastPhase = phase;
-    }
-    incomeRows.push([range, ...incomeCells(period.first)]);
-    for (const plaintiff of plaintiffs) {
-      const cell = period.byClaimantId.get(plaintiff.claimantId);
-      if (!cell) continue;
-      distributionRows.push([
-        range,
-        plaintiff.label,
-        shareCell(cell.shareFraction, cell.sharePercentage),
-        formatMoney(cell.periodDamage),
-      ]);
-    }
+  const syntheticShare = (key: string, start: string): string => {
+    const p = shareLookup.periods.find((sp) => sp.startDate <= start && start <= sp.endDate);
+    const v = p?.shares[key]?.trim();
+    if (!v || v === "—") return "—";
+    const pct = p?.percentages[key]?.trim();
+    return showSharePercentages && pct && pct !== "—" ? `${v} (${pct})` : v;
+  };
+  // Farazi çocuk: bu tablonun dönemlerinden birinde payı varsa sütun açılır (tutar yazılmaz).
+  for (const syn of shareLookup.synthetic) {
+    if (seen.has(syn.key)) continue;
+    const hasShare = order.some((k) => syntheticShare(syn.key, periods.get(k)!.first.startDate) !== "—");
+    if (hasShare) persons.push({ id: syn.key, label: syn.header, synthetic: true });
   }
 
-  return {
-    income: { columns: ["Dönem", ...incomeColumns], rows: incomeRows },
-    distribution: {
-      columns: ["Dönem", "Hak Sahibi", "Pay", "Destek Tazminatı"],
-      rows: distributionRows,
-      footer: plaintiffs.map((plaintiff) => [
-        "Hak Sahibi Toplamı",
-        plaintiff.label,
-        "",
-        formatMoney(totals.get(plaintiff.claimantId) ?? 0),
-      ]),
-    },
-  };
+  const phases = new Set(order.map((k) => periods.get(k)!.first.phase).filter(Boolean));
+  const showPhases = phases.size > 1;
+  const baseColumns = ["Başlangıç", "Bitiş", ...incomeColumns];
+
+  const groups: Person[][] = [];
+  for (let i = 0; i < persons.length; i += CLAIMANTS_PER_TABLE) groups.push(persons.slice(i, i + CLAIMANTS_PER_TABLE));
+  if (groups.length === 0) groups.push([]);
+
+  const tables: ReportGrid[] = groups.map((group) => {
+    const columns = [...baseColumns, ...group.flatMap((p) => ["Pay", amountHeader(p.label)])];
+    const tableRows: string[][] = [];
+    let lastPhase: string | undefined;
+    for (const key of order) {
+      const period = periods.get(key)!;
+      const phase = period.first.phase;
+      if (showPhases && phase && phase !== lastPhase) {
+        tableRows.push([phase === "PASSIVE" ? "Pasif Dönem" : "Aktif Dönem", ...columns.slice(1).map(() => "")]);
+        lastPhase = phase;
+      }
+      const cells: string[] = [];
+      for (const p of group) {
+        if (p.synthetic) {
+          cells.push(syntheticShare(p.id, period.first.startDate), "—");
+          continue;
+        }
+        const cell = period.byClaimantId.get(p.id);
+        cells.push(cell ? shareCell(cell.shareFraction, cell.sharePercentage) : "—", cell ? formatMoney(cell.periodDamage) : "—");
+      }
+      tableRows.push([
+        formatDateIso(period.first.startDate),
+        formatDateIso(period.first.endDate),
+        ...incomeCells(period.first),
+        ...cells,
+      ]);
+    }
+    const footer =
+      group.length > 0
+        ? [
+            [
+              "Toplam",
+              ...baseColumns.slice(1).map(() => ""),
+              ...group.flatMap((p) => ["", p.synthetic ? "—" : formatMoney(totals.get(p.id) ?? 0)]),
+            ],
+          ]
+        : undefined;
+    return { columns, rows: tableRows, footer };
+  });
+
+  return { tables, incomeColumnCount: baseColumns.length };
 }
 
-function buildProcessed(rows: TrafficDeathProcessedClaimantRow[], includeIds: ReadonlySet<string>): PeriodTables | null {
+function buildProcessed(
+  rows: TrafficDeathProcessedClaimantRow[],
+  includeIds: ReadonlySet<string>,
+  shareLookup: ShareLookup
+): PeriodTables | null {
+  const agiCols = rows.some((r) => (r.incomeDetail?.agi ?? 0) > 0);
+  const coefCol = agiCols && rows.some((r) => r.incomeDetail?.coefficient != null);
   return buildPeriodTables(
     includeIds,
     rows,
     (row) =>
       [row.startDate, row.endDate, row.dayCount, row.monthlyNetIncome, row.dailyNetIncome, row.periodIncome].join("|"),
     [
-      "Gün",
+      "Gün Sayısı",
       // AGİ eklenen dönem varsa gelir bileşenleri: AGİ hariç net asgari ücret, katsayı, AGİ.
-      ...(rows.some((r) => (r.incomeDetail?.agi ?? 0) > 0)
-        ? ["Net Asgari Ücret (AGİ hariç)", ...(rows.some((r) => r.incomeDetail?.coefficient != null) ? ["Katsayı"] : []), "AGİ"]
-        : []),
+      ...(agiCols ? ["Net Asgari Ücret (AGİ hariç)", ...(coefCol ? ["Katsayı"] : []), "AGİ"] : []),
       "Aylık Net Gelir",
       "Günlük Net Gelir",
       "Dönem Geliri",
     ],
     (row) => {
-      const agiCols = rows.some((r) => (r.incomeDetail?.agi ?? 0) > 0);
-      const coefCol = agiCols && rows.some((r) => r.incomeDetail?.coefficient != null);
       const d = row.incomeDetail;
       return [
         String(row.dayCount),
@@ -401,24 +439,33 @@ function buildProcessed(rows: TrafficDeathProcessedClaimantRow[], includeIds: Re
         formatMoney(row.dailyNetIncome),
         formatMoney(row.periodIncome),
       ];
-    }
+    },
+    (label) => `${label} İçin Dönem Geliri`,
+    shareLookup
   );
 }
 
-function buildFuture(rows: TrafficDeathFutureClaimantRow[], includeIds: ReadonlySet<string>): PeriodTables | null {
+function buildFuture(
+  rows: TrafficDeathFutureClaimantRow[],
+  includeIds: ReadonlySet<string>,
+  shareLookup: ShareLookup,
+  pct: number
+): PeriodTables | null {
   return buildPeriodTables(
     includeIds,
     rows,
     (row) =>
       [row.startDate, row.endDate, row.dayCount, row.kn, row.discountFactor, row.dailyNetIncome, row.discountedIncome].join("|"),
-    ["Gün", "KN", "1/KN", "Günlük Net Gelir", "İskontolu Dönem Geliri"],
+    ["Gün Sayısı", `%${pct} Artış Çarpanı KN`, `%${pct} İskonto Çarpanı (1/KN)`, "Günlük Ücret", "İskontolu Dönem Geliri"],
     (row) => [
       String(row.dayCount),
       formatKn8(row.kn),
       formatKn8(row.discountFactor),
       formatMoney(row.dailyNetIncome),
       formatMoney(row.discountedIncome),
-    ]
+    ],
+    (label) => `${label} İçin İskontolu Dönem Geliri`,
+    shareLookup
   );
 }
 
@@ -470,6 +517,10 @@ export function buildTrafficDeathReportModel(
   showSharePercentages = draft.shareMethod === "PERCENT";
   const isGr = draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
   const shownIds = new Set(result.claimantLosses.map((c) => c.claimantId));
+  const shareLookup: ShareLookup = {
+    periods: result.shareRatioPeriods ?? [],
+    synthetic: (result.columnKeys ?? []).filter((c) => c.synthetic).map((c) => ({ key: c.key, header: c.header })),
+  };
   const withStatus = (row: { claimantName: string; relationLabel?: string | null; claimantStatus?: string | null }) =>
     claimantLabel(row.claimantName, row.relationLabel) + (row.claimantStatus === "OUT_OF_CASE" ? " · Dava dışı" : "");
   const lives = result.personLives.filter(isPersonLife);
@@ -1219,9 +1270,9 @@ export function buildTrafficDeathReportModel(
         : "Paylar pay esasına göre, tablodaki kesirlerle hesaplanmıştır.",
     processedShareNote: result.processedPeriods.some((r) => overlapsDiffering(r.startDate, r.endDate)),
     futureShareNote: result.futurePeriods.some((r) => overlapsDiffering(r.startDate, r.endDate)),
-    processed: buildProcessed(result.processedPeriods, shownIds),
+    processed: buildProcessed(result.processedPeriods, shownIds, shareLookup),
     processedEmpty: result.processedPeriods.length === 0 ? "İşlemiş dönem satırı yok." : null,
-    future: buildFuture(result.futurePeriods, shownIds),
+    future: buildFuture(result.futurePeriods, shownIds, shareLookup, result.increaseRatePercent ?? 10),
     futureEmpty: result.futurePeriods.length === 0 ? "İşleyecek dönem satırı yok." : null,
     marriage: marriageReport,
     insurance,

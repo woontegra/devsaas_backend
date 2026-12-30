@@ -4,7 +4,7 @@ import { guaranteeRecourseReportBlocks } from "../guaranteeRecourseReport.js";
  * TRAFFIC_DEATH rapor düzeni. Word ve PDF aynı blok sırasını, tablo bölünmelerini ve
  * sütun ağırlıklarını buradan alır; tasarım iki çıktıda ayrışmaz.
  */
-import type { ReportGrid, TrafficDeathReportModel } from "./trafficDeathReportModel.js";
+import type { PeriodTables, ReportGrid, TrafficDeathReportModel } from "./trafficDeathReportModel.js";
 
 export interface TableBlock {
   kind: "table";
@@ -14,6 +14,8 @@ export interface TableBlock {
   weights: number[];
   /** Tablo hiç bölünmeden tek sayfada gösterilir; sığmazsa yazı küçültülür. */
   keepTogether?: boolean;
+  /** Çok sütunlu tablo: yazı küçük. */
+  small?: boolean;
 }
 
 export type ReportBlock =
@@ -39,6 +41,25 @@ const NO_RIGHT = 99;
 
 function table(grid: ReportGrid, alignRightFrom: number, weights: number[]): TableBlock {
   return { kind: "table", grid, alignRightFrom, weights };
+}
+
+/** İşlemiş / işleyecek dönem: her hak sahibi kendi sütununda; 3'ten fazlası ayrı tabloda. */
+function periodTableBlocks(pt: PeriodTables): ReportBlock[] {
+  const out: ReportBlock[] = [];
+  pt.tables.forEach((grid, index) => {
+    if (pt.tables.length > 1) out.push({ kind: "caption", text: `Tablo ${index + 1} / ${pt.tables.length}` });
+    const personCols = grid.columns.length - pt.incomeColumnCount;
+    const weights = [
+      0.9,
+      0.9,
+      ...grid.columns
+        .slice(2, pt.incomeColumnCount)
+        .map((c) => (c === "Gün Sayısı" ? 0.62 : c.includes("Dönem Geliri") ? 1.3 : 1)),
+      ...Array.from({ length: personCols }, (_, i) => (i % 2 === 0 ? 0.55 : 1.2)),
+    ];
+    out.push({ ...table(grid, 2, weights), small: grid.columns.length > 9 });
+  });
+  return out;
 }
 
 export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): ReportBlock[] {
@@ -87,19 +108,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
 
   push({ kind: "heading", text: "6. İŞLEMİŞ DÖNEM HESABI" });
   if (model.processed) {
-    push(
-      { kind: "subheading", text: "6.1 İşlemiş Dönem Gelir Cetveli" },
-      table(
-        model.processed.income,
-        1,
-        // AGİ sütunları eklendiyse (dönem + gün + bileşenler + 3 gelir sütunu) ağırlıklar sütun sayısına uyar.
-        model.processed.income.columns.length === 5
-          ? [2.1, 0.6, 1.15, 1.1, 1.2]
-          : [2.1, 0.6, ...model.processed.income.columns.slice(2).map(() => 1.05)]
-      ),
-      { kind: "subheading", text: "6.2 İşlemiş Dönem Hak Sahibi Dağılımı" },
-      table(model.processed.distribution, 2, [2.1, 1.9, 0.9, 1.25])
-    );
+    push(...periodTableBlocks(model.processed));
     if (model.shareFractionNote && model.processedShareNote) push({ kind: "paragraph", text: model.shareFractionNote, note: true });
   } else if (model.processedEmpty) {
     push({ kind: "paragraph", text: model.processedEmpty });
@@ -107,12 +116,7 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
 
   push({ kind: "heading", text: "7. İŞLEYECEK DÖNEM HESABI" });
   if (model.future) {
-    push(
-      { kind: "subheading", text: "7.1 İşleyecek Dönem Hesap Cetveli" },
-      { ...table(model.future.income, 1, [2.1, 0.6, 1.1, 1.1, 1.05, 1.3]), keepTogether: true },
-      { kind: "subheading", text: "7.2 İşleyecek Dönem Hak Sahibi Dağılımı" },
-      table(model.future.distribution, 2, [2.1, 1.9, 0.9, 1.25])
-    );
+    push(...periodTableBlocks(model.future));
     if (model.shareFractionNote && model.futureShareNote) push({ kind: "paragraph", text: model.shareFractionNote, note: true });
   } else if (model.futureEmpty) {
     push({ kind: "paragraph", text: model.futureEmpty });

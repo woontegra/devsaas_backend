@@ -193,7 +193,9 @@ function gridTable(block: TableBlock, mode: "chain" | "auto"): any {
   const small = totalRows <= KEEP_TOGETHER_ROWS || block.keepTogether === true;
   // Tek sayfada kalması istenen uzun tabloda yazı küçültülür.
   const size = !block.keepTogether
-    ? SIZE.table
+    ? block.small
+      ? 13
+      : SIZE.table
     : totalRows <= 38
       ? SIZE.table
       : totalRows <= 48

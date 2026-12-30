@@ -139,7 +139,7 @@ class PdfLayout {
 
   /** Tek sayfada kalması istenen tablo için sığan en büyük yazı boyu ve satır boşluğu. */
   fitTable(block: TableBlock): { size: number; padY: number } {
-    if (!block.keepTogether) return { size: SIZE.table, padY: CELL_PAD_Y };
+    if (!block.keepTogether) return block.small ? { size: 6.5, padY: 2 } : { size: SIZE.table, padY: CELL_PAD_Y };
     const steps: Array<[number, number]> = [
       [SIZE.table, CELL_PAD_Y],
       [8, 2.5],

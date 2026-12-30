@@ -213,15 +213,12 @@ describe("TRAFFIC_DEATH rapor modeli, Word ve PDF paritesi", () => {
     expect(percentCells).toEqual(enginePercents);
     expect(model.marriage.main?.rows[0]?.[6]).toBe(`%${result.marriageProbability!.finalMarriageProbabilityRate}`);
     expect(model.marriage.main?.rows[0]?.[1]).toBe("51 yıl 8 ay 27 gün");
-    expect(model.processed?.distribution.footer).toEqual([
-      ["Davacı Toplamı", "Ayşe Yılmaz (Eş)", "", formatMoney(spouse.processedLoss)],
-    ]);
-    expect(model.future?.distribution.footer).toEqual([
-      ["Davacı Toplamı", "Ayşe Yılmaz (Eş)", "", formatMoney(spouse.futureLoss)],
-    ]);
-    expect(model.processed?.income.rows.length).toBeGreaterThan(0);
-    expect(model.processed?.income.columns).toHaveLength(5);
-    expect(model.future?.income.columns).toHaveLength(6);
+    const pFoot = model.processed?.tables[0]?.footer?.[0] ?? [];
+    expect(pFoot[0]).toBe("Toplam");
+    expect(pFoot[pFoot.length - 1]).toBe(formatMoney(spouse.processedLoss));
+    const fFoot = model.future?.tables[0]?.footer?.[0] ?? [];
+    expect(fFoot[fFoot.length - 1]).toBe(formatMoney(spouse.futureLoss));
+    expect(model.processed?.tables[0]?.rows.length).toBeGreaterThan(0);
     expect(model.insurance.map((block) => block.title)).toEqual(["ZMTS — Ayşe Yılmaz (Eş)", "Kasko — Ayşe Yılmaz (Eş)"]);
   });
 
