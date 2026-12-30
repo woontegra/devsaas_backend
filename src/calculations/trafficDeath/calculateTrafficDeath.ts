@@ -25,7 +25,7 @@ import { calculateTrafficDeathSupportPeriods } from "./supportPeriods/calculateS
 import type { ShareEntry, SupportPeriod } from "./supportPeriods/types.js";
 import { resolveMarriageProbability } from "./marriageProbability.js";
 import { resolveDeathIncome } from "./resolveDeathIncome.js";
-import { incomeDetailOf } from "../incomeCore.js";
+import { incomeDetailOf, futureIncomeRefDate } from "../incomeCore.js";
 import { sumDeathExpenses } from "./deathExpenses.js";
 import { computeGarameResponsibilityShares, garameBase } from "./garameResponsibilityShares.js";
 import { calculateEducationExpenseDeduction } from "./educationExpenseDeduction.js";
@@ -457,8 +457,9 @@ function calculateTrafficDeathPass(draft: TrafficDeathDraft, garameMode: boolean
       const dayCount = actuarialDays360Inclusive(knSeg.startDate, knSeg.endDate);
       if (dayCount <= 0) continue;
 
-      // Pasif dönemde gelir, hesap tarihindeki net asgari ücrettir.
-      const inc = income.breakdownForDate(calcDate, knSeg.phase === "PASSIVE" ? "PASSIVE" : "ACTIVE");
+      // Gelir, o yılın asgari ücreti belliyse o yılın ücretiyle, değilse son bilinen asgari ücretle bulunur
+      // (pasif dönemde net asgari ücret).
+      const inc = income.breakdownForDate(futureIncomeRefDate(calcDate, knSeg.startDate), knSeg.phase === "PASSIVE" ? "PASSIVE" : "ACTIVE");
       const monthlyNetIncome = inc.monthly;
       const dailyNetIncome = dailyFromMonthly(monthlyNetIncome);
       const knRaw = knRawForPeriod(knSeg.periodIndex, increaseRateFor(draft.calculationType));

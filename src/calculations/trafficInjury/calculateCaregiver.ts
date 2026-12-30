@@ -1,4 +1,5 @@
 import { NET_MIN_WAGE_PERIODS } from "../../data/netMinWage.js";
+import { futureIncomeRefDate } from "../incomeCore.js";
 import { getGrossMinWageForDate } from "../../data/grossMinWage.js";
 import { convertTlAmount, resolveForeignCurrency } from "../foreignCurrency.js";
 import type { CaregiverExpenseRow, TrafficInjuryDraft } from "../types.js";
@@ -141,12 +142,14 @@ export function calculateCaregiver(
   // Hesap tarihinden sonra (işleyecek) — artış ve iskonto
   const futureRows: CaregiverPeriodRow[] = [];
   if (endDate > calcDate) {
-    const monthlyWage = monthlyFor(calcDate);
-    const dailyWage = dailyFromMonthly(monthlyWage);
-    const futureOverridden = wageMode !== "custom" && overrideFor(calcDate) != null;
     const futureStart = addDaysIso(calcDate, 1);
     for (const seg of buildFuturePeriods(calcDate, endDate, null)) {
       if (seg.endDate < futureStart) continue;
+      // O yılın asgari ücreti belliyse o yılın ücreti, değilse son bilinen asgari ücret.
+      const refDate = futureIncomeRefDate(calcDate, seg.startDate);
+      const monthlyWage = monthlyFor(refDate);
+      const dailyWage = dailyFromMonthly(monthlyWage);
+      const futureOverridden = wageMode !== "custom" && overrideFor(refDate) != null;
       const dayCount = countDays(seg.startDate, seg.endDate);
       if (dayCount <= 0) continue;
       const kn = knRawForPeriod(seg.periodIndex, increaseRateFor(draft.calculationType));

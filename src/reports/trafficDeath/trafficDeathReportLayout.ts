@@ -73,10 +73,14 @@ export function buildTrafficDeathReportBlocks(model: TrafficDeathReportModel): R
   push(
     { kind: "heading", text: "5. PAYLAŞTIRMA ESASLARI" },
     { kind: "paragraph", text: model.shareIntro },
-    { kind: "subheading", text: "A) Pay Dağılımı" },
+    { kind: "subheading", text: model.showSharePercentages ? "A) Pay Dağılımı" : "Pay Dağılımı" },
     table(model.shareDistribution, 1, [1.8, ...model.shareDistribution.columns.slice(1).map(() => 1)]),
-    { kind: "subheading", text: "B) Yüzdesel Pay Dağılımı" },
-    table(model.sharePercentages, 1, [1.8, ...model.sharePercentages.columns.slice(1).map(() => 1)])
+    ...(model.showSharePercentages
+      ? ([
+          { kind: "subheading", text: "B) Yüzdesel Pay Dağılımı" },
+          table(model.sharePercentages, 1, [1.8, ...model.sharePercentages.columns.slice(1).map(() => 1)]),
+        ] as ReportBlock[])
+      : [])
   );
   push({ kind: "paragraph", text: model.shareMethodNote, note: true });
   if (model.shareFractionNote) push({ kind: "paragraph", text: model.shareFractionNote, note: true });

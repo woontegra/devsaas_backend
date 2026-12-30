@@ -1,4 +1,4 @@
-import { getNetMinWageForDate } from "../data/netMinWage.js";
+import { getNetMinWageForDate, NET_MIN_WAGE_PERIODS } from "../data/netMinWage.js";
 import { foreignPeriodAmount } from "./foreignCurrency.js";
 import { getGrossMinWageForDate } from "../data/grossMinWage.js";
 import { computeMonthlyNet, isGrossToNetYearSupported } from "../data/grossToNet.js";
@@ -229,4 +229,15 @@ export function incomeDetailOf(b: IncomeBreakdown): IncomeDetail {
     passive: b.passive,
     ...(b.grossMinWage != null ? { grossMinWage: b.grossMinWage, grossWage: b.grossWage } : {}),
   };
+}
+
+/**
+ * İşleyecek dönem geliri için esas tarih: asgari ücreti programın tablosunda belli olan yıllarda
+ * o dönemin kendi tarihi (o yılın ücreti), tablodaki son yıldan sonra tablodaki son gün (son bilinen ücret).
+ * Hesap tarihinden önce olamaz.
+ */
+export function futureIncomeRefDate(calcDate: string, segmentStart: string): string {
+  const last = NET_MIN_WAGE_PERIODS[NET_MIN_WAGE_PERIODS.length - 1]?.endDate ?? segmentStart;
+  const ref = segmentStart <= last ? segmentStart : last;
+  return ref < calcDate ? calcDate : ref;
 }

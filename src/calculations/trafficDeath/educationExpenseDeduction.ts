@@ -1,5 +1,6 @@
 import { getNetMinWageForDate, NET_MIN_WAGE_PERIODS } from "../../data/netMinWage.js";
 import { convertTlAmount, resolveForeignCurrency } from "../foreignCurrency.js";
+import { futureIncomeRefDate } from "../incomeCore.js";
 import { buildFuturePeriods } from "../trafficInjury/buildFuturePeriods.js";
 import { actuarialDays360Inclusive } from "../trafficInjury/dayCount360.js";
 import { discountRawForKn, increaseRateFor, knRawForPeriod } from "../trafficInjury/knFormat.js";
@@ -136,15 +137,18 @@ function buildFutureEducationPeriods(
   baseNetMinWage: number,
   father: TrafficDeathEducationExpenseParent | null,
   mother: TrafficDeathEducationExpenseParent | null,
-  increaseRate: number
+  increaseRate: number,
+  /** O yılın asgari ücreti belliyse o yılın ücreti (yoksa hesap tarihindeki taban). */
+  wageAt?: (date: string) => number | null
 ): TrafficDeathEducationExpenseFuturePeriod[] {
   const segments = buildFuturePeriods(calculationDate, educationEndDate, null);
-  const dailyWage = dailyFromMonthly(baseNetMinWage);
   const out: TrafficDeathEducationExpenseFuturePeriod[] = [];
 
   for (const seg of segments) {
     const dayCount = actuarialDays360Inclusive(seg.startDate, seg.endDate);
     if (dayCount <= 0) continue;
+    const segWage = wageAt?.(futureIncomeRefDate(calculationDate, seg.startDate)) ?? baseNetMinWage;
+    const dailyWage = dailyFromMonthly(segWage);
 
     const knRaw = knRawForPeriod(seg.periodIndex, increaseRate);
     const discountRaw = discountRawForKn(knRaw);
@@ -156,7 +160,7 @@ function buildFutureEducationPeriods(
       startDate: seg.startDate,
       endDate: seg.endDate,
       dayCount,
-      netMinWage: baseNetMinWage,
+      netMinWage: segWage,
       dailyWage,
       kn: knRaw,
       discountFactor: discountRaw,
@@ -281,7 +285,11 @@ export function calculateEducationExpenseDeduction(
           futureBaseNetMinWage,
           father,
           mother,
-          increaseRateFor(draft.calculationType)
+          increaseRateFor(draft.calculationType),
+          (d) => {
+            const w = getNetMinWageForDate(d);
+            return w == null ? null : convertTlAmount(w, fxRate);
+          }
         )
       : [];
 

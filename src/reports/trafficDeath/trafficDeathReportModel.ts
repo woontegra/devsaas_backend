@@ -162,6 +162,8 @@ export interface TrafficDeathReportModel {
   shareIntro: string;
   shareDistribution: ReportGrid;
   sharePercentages: ReportGrid;
+  /** Yüzde esası seçiliyse yüzdesel tablo da gösterilir (pay esasında yalnız kesir). */
+  showSharePercentages: boolean;
   /** Kesir ile yüzdenin farklı olduğu dönem varsa tablo altı notu (pay tabloları, 6.2, 7.2). */
   shareFractionNote: string | null;
   shareMethodNote: string;
@@ -235,8 +237,12 @@ function ratePoint(value: number): string {
 
 export const SHARE_FRACTION_NOTE = "Destekten çıkan çocuğun payı ana-babaya aktarılmadığından yüzdeler kesirlerden farklıdır.";
 
+/** Pay esasında (varsayılan) yalnız kesir yazılır; yüzde esasında kesir ve yüzde birlikte. */
+let showSharePercentages = false;
+
 function shareCell(fraction: string | null | undefined, percentage: number | null | undefined): string {
   const frac = fraction?.trim() || "—";
+  if (!showSharePercentages) return frac;
   if (percentage == null || !Number.isFinite(percentage)) return frac === "—" ? "—" : frac;
   const pct = Number.isInteger(percentage)
     ? `%${percentage}`
@@ -461,6 +467,7 @@ export function buildTrafficDeathReportModel(
   now = new Date()
 ): TrafficDeathReportModel {
   sgkRecourseReport = draft.calculationType === "SGK_RECOURSE_DEATH" || draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
+  showSharePercentages = draft.shareMethod === "PERCENT";
   const isGr = draft.calculationType === "GUARANTEE_RECOURSE_DEATH";
   const shownIds = new Set(result.claimantLosses.map((c) => c.claimantId));
   const withStatus = (row: { claimantName: string; relationLabel?: string | null; claimantStatus?: string | null }) =>
@@ -1197,7 +1204,8 @@ export function buildTrafficDeathReportModel(
       columns: shareColumns,
       rows: sharePercentageRows,
     },
-    shareFractionNote: differingShareRanges.length > 0 ? SHARE_FRACTION_NOTE : null,
+    showSharePercentages,
+    shareFractionNote: showSharePercentages && differingShareRanges.length > 0 ? SHARE_FRACTION_NOTE : null,
     eventDateIso: draft.common.eventDate,
     deceasedFaultOldLawNote: deceasedFaultOldLawNote(draft.common.eventDate, result.deceasedFaultRate, draft.calculationType),
     claimantOwnFaultNote: result.claimantOwnFault
